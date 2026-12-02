@@ -80,17 +80,17 @@ def nemotron_h_lightning_config() -> dict:
     return json.loads(_LIGHTNING_CONFIG_FILE.read_text(encoding="utf-8"))
 
 
-def tiny_lightning_config() -> dict:
+def tiny_lightning_config(**overrides) -> dict:
     tiny = {field: TINY_NEMOTRON_H_CONFIG[field] for field in _TINY_LIGHTNING_FIELDS}
-    return {**nemotron_h_lightning_config(), **tiny, "num_hidden_layers": len(tiny["layers_block_type"])}
+    return {**nemotron_h_lightning_config(), **tiny, "num_hidden_layers": len(tiny["layers_block_type"]), **overrides}
 
 
-def write_tiny_lightning_checkpoint(directory: Path) -> dict[str, torch.Tensor]:
+def write_tiny_lightning_checkpoint(directory: Path, **overrides) -> dict[str, torch.Tensor]:
     """Lightning's layout at the roster's widths: its config as the release spells it, no latent, keys at the root, per
     expert, the unbuilt multi-token head stored beside them, every float bf16 but the router bias. Returns what it
     wrote."""
     directory.mkdir(parents=True, exist_ok=True)
-    source_config = json.dumps(tiny_lightning_config(), indent=2)
+    source_config = json.dumps(tiny_lightning_config(**overrides), indent=2)
     (directory / "config.json").write_text(source_config, encoding="utf-8")
     torch.manual_seed(0)
     AutoModelForCausalLM.from_config(AutoConfig.from_pretrained(directory)).save_pretrained(directory)

@@ -169,6 +169,13 @@ FIXTURES = (
         },
     ),
     HubFixture("step3p7", "step3p7", "stepfun-ai/Step-3.7-Flash", "5f6244077ac62e04eec3f320501ff8c2b293373a"),
+    # Lightning's export carries the release's schema (`mamba`/`attention` block spellings), not transformers' own.
+    HubFixture(
+        "nemotron_h",
+        "nemotron_h",
+        "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+        "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
+    ),
 )
 # The negative control is every fixture the export rewrite acts on, read off the spec field the
 # rewrite itself reads, so a family that starts declaring it gets its control without an edit here.

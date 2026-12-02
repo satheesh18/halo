@@ -30,6 +30,7 @@ from halo.runtime.collectives import broadcast_from_rank0
 from halo.trainers.grpo.rollout.weight_push import reject_unsyncable_model, sync_weights_to_client
 from halo.weight_sync.registry import resolve_weight_sync_client, rollout_backends
 from tests.common.harness import Ctx
+from tests.common.nemotron_h import write_tiny_lightning_checkpoint
 from tests.common.models import (
     BAILING_MOE_LING_MINI,
     GEMMA4_26B_A4B,
@@ -40,6 +41,7 @@ from tests.common.models import (
     LFM2_24B_A2B,
     MINISTRAL_3_3B,
     MUSE_GLIMMER_30B,
+    NEMOTRON_3_5_LIGHTNING,
     QWEN3_0_6B,
     QWEN3_5_MOE_35B,
     QWEN3_6_MOE_35B,
@@ -65,10 +67,15 @@ TINY_CHECKPOINT_KNOBS = {
     "glm5_next": "HALO_TEST_GLM5_NEXT_MODEL",
     "qwen4_exp_text": "HALO_TEST_QWEN4_EXP_MODEL",
     "step3p7": "HALO_TEST_STEP3P7_MODEL",
+    "nemotron_h": "HALO_TEST_NEMOTRON_H_MODEL",
 }
 # Where a written tiny checkpoint takes its tokenizer, chat template and image-processor files: the served architecture
 # builds its multimodal processor from the checkpoint.
-_TINY_CHECKPOINT_HUB = {"glm5_next": GLM5_3_FLASH, "qwen4_exp_text": QWEN3_8_FLASH_NEXT}
+_TINY_CHECKPOINT_HUB = {
+    "glm5_next": GLM5_3_FLASH,
+    "qwen4_exp_text": QWEN3_8_FLASH_NEXT,
+    "nemotron_h": NEMOTRON_3_5_LIGHTNING,
+}
 _TINY_CHECKPOINT_HUB_FILES = ("tokenizer*", "special_tokens_map.json", "chat_template*", "*processor*.json")
 # The families whose served layout is the trainer's own gathered save, not transformers': Flash-Next's composite, with
 # the release's output gate, an indexer budget its server's top-k kernel takes (k = budget / compress ratio is 512,
@@ -177,7 +184,12 @@ def write_tiny_checkpoint_if_asked(row: argparse.Namespace) -> None:
         local_dir=row.write_checkpoint,
     )
     tokenizer = AutoTokenizer.from_pretrained(row.write_checkpoint)
-    build_tiny_family_checkpoint(TINY_MOE_FAMILIES[row.family], str(row.write_checkpoint), tokenizer)
+    if row.family == "nemotron_h":
+        # Lightning's own layout (release config, keys at the root, fp32 router bias) at the roster's widths, with the
+        # release's vocabulary so the rows' token ids exist in the served embedding.
+        write_tiny_lightning_checkpoint(row.write_checkpoint, vocab_size=len(tokenizer))
+    else:
+        build_tiny_family_checkpoint(TINY_MOE_FAMILIES[row.family], str(row.write_checkpoint), tokenizer)
     log(f"wrote {row.family}'s tiny checkpoint to {row.write_checkpoint}")
     sys.exit(0)
 

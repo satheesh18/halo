@@ -59,10 +59,10 @@ class CompositeTextLayout:
 class EngineLoadedBuffers:
     """Hub tensors the trainer holds as buffers and an engine loads beside the parameters of one module, so a weight
     push must carry them. ``config_flag`` is the field that creates them on the engine, whose loader refuses the name
-    without it."""
+    without it; ``None`` where the engine always creates them."""
 
     attrs: tuple[str, ...]
-    config_flag: str
+    config_flag: str | None = None
 
 
 @dataclass(frozen=True)
@@ -440,10 +440,9 @@ NEMOTRON_H = MoEFamilySpec(
         composite_head="language_model.lm_head.",
         composite_mtp_tail="language_model.mtp.",
     ),
-    weight_sync_refusal=(
-        "both pinned rollout engines serve the release, and no online update into either has been validated end to "
-        "end (agent-docs/models/nemotron-h.md#rl-weight-sync says what lifts this)"
-    ),
+    # The router bias is a buffer here and a parameter of vLLM's GateLinear, which every MoE layer of the family builds,
+    # so the push carries it (agent-docs/models/nemotron-h.md#rl-weight-sync).
+    engine_loaded_buffers=EngineLoadedBuffers(("gate.e_score_correction_bias",)),
     refuses_trl_image_rows=(
         "TRL's vision path computes no reference ahead of training, so a full fine-tune holds the unsharded frozen "
         "reference on every GPU beside the policy, and neither method has been validated on this family's images"

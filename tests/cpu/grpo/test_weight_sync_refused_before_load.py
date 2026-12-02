@@ -11,8 +11,9 @@ from unittest import mock
 
 import pytest
 
-from halo.models.moe.family_specs import MOE_FAMILY_SPECS, NEMOTRON_H, QWEN4_EXP
+from halo.models.moe.family_specs import MOE_FAMILY_SPECS, QWEN4_EXP
 from halo.trainers.grpo.rollout.weight_push import reject_unsyncable_config, reject_unsyncable_model
+from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
 from halo.weight_sync.registry import resolve_weight_sync_client, rollout_backends
 from scripts.docs.markdown import github_slug, heading_text
 from tests.common.doc_links import require_doc_links
@@ -51,10 +52,16 @@ def _run_with_everything_past_the_gate_failing(tmp_path, script: tuple[str, str]
 
 
 @pytest.mark.parametrize("script", [_ONLINE, _ENVIRONMENTAL], ids=["online", "environmental"])
-@pytest.mark.parametrize("route", sorted(_ROUTES))
-def test_the_scripts_refuse_the_family_before_any_data_or_load(tmp_path, script, route):
-    config = tiny_family_model(_ROUTES[route]).config
-    with pytest.raises(ValueError, match="does not support weight sync"):
+def test_the_scripts_refuse_the_nemotron_composite_before_any_data_or_load(tmp_path, script):
+    config = tiny_family_model(_ROUTES["nemotron_h_omni"]).config
+    with pytest.raises(ValueError, match="cannot serve model_type .*nemotron_h_omni"):
+        _run_with_everything_past_the_gate_failing(tmp_path, script, config)
+
+
+@pytest.mark.parametrize("script", [_ONLINE, _ENVIRONMENTAL], ids=["online", "environmental"])
+def test_lightning_passes_the_gate_on_vllm(tmp_path, script):
+    config = tiny_family_model(_ROUTES["nemotron_h"]).config
+    with pytest.raises(AssertionError, match="went past the gate"):
         _run_with_everything_past_the_gate_failing(tmp_path, script, config)
 
 
@@ -89,24 +96,27 @@ def test_every_refused_family_is_told_what_to_run_instead(model_type, backend):
     assert (REPO_ROOT / "agent-docs/training-methods/grpo/offline.md").is_file()
 
 
+def test_the_config_gate_takes_lightning_on_vllm_alone():
+    config = tiny_family_model(_ROUTES["nemotron_h"]).config
+    reject_unsyncable_config(config, "vllm")
+    with pytest.raises(ValueError, match="cannot serve model_type .*nemotron_h"):
+        reject_unsyncable_config(config, "sglang")
+
+
 @pytest.mark.parametrize("backend", rollout_backends())
-@pytest.mark.parametrize("route", sorted(_ROUTES))
-def test_the_construction_gate_says_the_same_on_a_built_model(route, backend):
-    with pytest.raises(ValueError, match="Train it offline") as refusal:
-        reject_unsyncable_model(tiny_family_model(_ROUTES[route]), backend)
-    assert NEMOTRON_H.weight_sync_refusal in str(refusal.value)
+def test_the_construction_gate_refuses_the_composite_on_a_built_model(backend):
+    with pytest.raises(ValueError, match="cannot serve model_type .*nemotron_h_omni"):
+        reject_unsyncable_model(tiny_family_model(_ROUTES["nemotron_h_omni"]), backend)
 
 
-def test_nemotrons_refusal_links_a_section_that_names_the_way_forward():
-    [(path, anchor)] = require_doc_links(NEMOTRON_H.weight_sync_refusal)
+def test_the_composites_refusal_links_a_section_that_names_the_way_forward():
+    [(path, anchor)] = require_doc_links(VLLMWeightSyncClient.UNSERVABLE_MODEL_TYPES["nemotron_h_omni"])
     assert anchor, "the refusal links a page, not the section that names the way forward"
     page = Path(REPO_ROOT, path).read_text(encoding="utf-8")
     sections = re.split(r"^## ", page, flags=re.MULTILINE)
     section = next(body for body in sections if github_slug(heading_text(body.partition("\n")[0])) == anchor)
     assert "offline-grpo-nemotron-3.5-super-vl-gsm8k-ep8.yaml" in section
     assert (REPO_ROOT / "examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-super-vl-gsm8k-ep8.yaml").is_file()
-    for lifted_by in ("test_weight_push_exact.py", "_SYNC_EXACTNESS_SWEEP_FAMILIES", "docker/vllm/parity/fixtures"):
-        assert lifted_by in section
 
 
 if __name__ == "__main__":
