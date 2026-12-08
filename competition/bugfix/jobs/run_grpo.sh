@@ -83,6 +83,12 @@ fi
 # and the dataset is already on disk). On a node that allows user namespaces, SANDBOX=bubblewrap confines it further.
 command -v bwrap >/dev/null && bwrap --unshare-all --ro-bind / / true 2>/dev/null && echo "bubblewrap usable" \
   || echo "bubblewrap not usable here"
+# One Ray instance for both ranks: each rank's ray.init joins it, where two ranks starting their own local
+# instances at once can race (a worker that never registers, or an init that waits forever). Started with the
+# trainer's environment, so the actors that run the policy's code hold no token either.
+HALO_SANDBOX_BACKEND=${SANDBOX:-local} env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN \
+  ray start --head --num-gpus=0 --include-dashboard=false --disable-usage-stats > $OUT/ray.log 2>&1
+echo "ray start exit $?"
 # The weight-transfer group joins the servers' NCCL over loopback sockets, as the servers run (SENV).
 CUDA_VISIBLE_DEVICES=0,1 DIST_NCCL_TIMEOUT_MINUTES=60 HALO_SANDBOX_BACKEND=${SANDBOX:-local} \
   VLLM_GROUP_HOST=127.0.0.1 NCCL_IB_DISABLE=1 NCCL_NET=Socket \
