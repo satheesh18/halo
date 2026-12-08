@@ -140,6 +140,9 @@ _LAYER_INDEX = re.compile(r"\.\d+(?=\.)")
 # What a push without a family's declared buffers does: vLLM's reload rebuilds the module they sit on from
 # uninitialized storage, while SGLang's loader copies name by name.
 _LEAVING_THEM_OUT_MOVES_THE_SERVER = {"vllm": True, "sglang": False}
+# Measured exceptions: vLLM 0.32.0 keeps Nemotron-H's GateLinear bias through a reload that leaves it out (the release,
+# tp1, ep2), so the push carries it for the updates it makes, not to keep the gate initialized.
+_LEAVING_THEM_OUT_MOVES_THE_SERVER_BY_FAMILY = {("nemotron_h", "vllm"): False}
 _REAL_STEP_LEARNING_RATE = 2e-4
 # Flash-Next's router flips make its trainer-to-server floor large, so its step has to move the trainer past twice that.
 _REAL_STEP_LEARNING_RATES = {"qwen4_exp_text": 1e-3}
@@ -450,7 +453,10 @@ def run_push_exactness(ctx: Ctx, row: argparse.Namespace) -> dict:
             moved, _ = pushed("buffers_left_out", leave_out=declared)
             if ctx.rank == 0:
                 checks["leaving_the_declared_buffers_out_acts_as_the_engine_loader_says"] = (
-                    stays(moved) != _LEAVING_THEM_OUT_MOVES_THE_SERVER[row.backend]
+                    stays(moved)
+                    != _LEAVING_THEM_OUT_MOVES_THE_SERVER_BY_FAMILY.get(
+                        (row.family, row.backend), _LEAVING_THEM_OUT_MOVES_THE_SERVER[row.backend]
+                    )
                 )
 
             moved, _ = pushed("restored_after_leaving_out")
