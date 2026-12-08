@@ -4,7 +4,7 @@
 #   bash competition/bugfix/eval.sh <model or path> [seed] [dataset] [split]
 # Run from the checkout root on the Halo hopper image; the vLLM venv is built on first use (jobs/setup_vllm_venv.sh).
 set -euo pipefail
-MODEL=${1:?model}; SEED=${2:-0}; DATASET=${3:-satheesh18/halo-bugfix}; SPLIT=${4:-test}
+MODEL=${1:?model}; SEED=${2:-0}; DATASET=${3:-satheesh18/halo-bugfix-v3}; SPLIT=${4:-test}
 CONFIG=competition/bugfix/nemotron-lightning-bugfix-grpo-lora-ep2.yaml
 OUT=${EVAL_OUT:-/tmp/bugfix-eval}; mkdir -p $OUT
 TAG=$(echo "$MODEL" | tr '/' '_')__seed$SEED

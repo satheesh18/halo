@@ -80,7 +80,7 @@ enable_prefetch: true
 
 # --- Dataset ---
 dataset:
-- satheesh18/halo-bugfix
+- satheesh18/halo-bugfix-v3
 context_fields: [files, source_files, hidden_tests, test_command]
 test_size: null                       # unset keeps the dataset's own test split as the eval set
 max_prompt_length: null
@@ -109,7 +109,7 @@ per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 eval_rollout_batch_size: 64
 gradient_accumulation_steps: 16       # dp 2 x 16 = 32 episodes/step = 4 tasks x 8
-max_steps: 80
+max_steps: 48
 learning_rate: 2.0e-05                # LoRA
 lr_scheduler_type: cosine
 warmup_steps: 5
@@ -121,14 +121,14 @@ gradient_checkpointing_kwargs:
 
 # --- Output ---
 output_dir: checkpoints/nemotron-lightning-bugfix-grpo
-save_steps: 20
+save_steps: 24
 save_total_limit: 2
 save_only_model: true
 
 # --- Eval ---
 eval_strategy: steps
-eval_steps: 20
-eval_on_start: true
+eval_steps: 24
+eval_on_start: false
 
 # --- Logging ---
 logging_steps: 1

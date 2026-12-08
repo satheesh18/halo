@@ -40,7 +40,7 @@ echo "model exit $?"
 
 # The dataset is fetched here, with the token, so the trainer can run without one (a private repo stays private).
 DATA_DIR=/tmp/bugfix_data
-python3 -c "from datasets import load_dataset; load_dataset('${DATA_REPO:-satheesh18/halo-bugfix}').save_to_disk('$DATA_DIR')" \
+python3 -c "from datasets import load_dataset; load_dataset('${DATA_REPO:-satheesh18/halo-bugfix-v3}').save_to_disk('$DATA_DIR')" \
   > $OUT/dataset.log 2>&1; echo "dataset exit $?"
 RUN_CONFIG=/tmp/run_config.yaml  # the recipe, reading the dataset from disk (the CLI cannot override a list field)
 python3 - <<PY

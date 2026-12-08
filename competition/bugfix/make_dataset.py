@@ -12,7 +12,7 @@ Splits are by task, and a repository's distractors come from its own split, so n
 anywhere in the training split, as a target or as a distractor. A new --seed draws new repositories
 (distractors, mutation sites, report wording), which is how fresh eval items are made.
 
-    python competition/bugfix/make_dataset.py --out /tmp/bugfix --seed 0 [--push your-name/halo-bugfix]
+    python competition/bugfix/make_dataset.py --out /tmp/bugfix --seed 0 --per_task 8 --eval_per_task 3 [--push your-name/halo-bugfix]
 """
 
 import argparse

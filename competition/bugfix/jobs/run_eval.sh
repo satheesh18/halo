@@ -3,7 +3,7 @@
 # three seeds each, one vLLM server per GPU. Run from the checkout at /workspace.
 #   TRAINED    the trained checkpoint (Hub repo or path)
 #   BASE       the base model (default the Lightning release)
-#   DATA_REPO  the bugfix dataset (default satheesh18/halo-bugfix-v2); SPLIT (default test)
+#   DATA_REPO  the bugfix dataset (default satheesh18/halo-bugfix-v3); SPLIT (default test)
 #   SEEDS      default "0 1 2"
 #   LOG_REPO   HF dataset repo to upload the summaries and trajectories to, under runs/$RUN_ID (optional)
 set -uo pipefail
@@ -25,7 +25,7 @@ source competition/bugfix/jobs/setup_vllm_venv.sh $EVAL_OUT
 
 # Fetched here, with the token; the evals run without one, so model-written code never sees it.
 DATA_DIR=/tmp/bugfix_data
-python3 -c "from datasets import load_dataset; load_dataset('${DATA_REPO:-satheesh18/halo-bugfix-v2}').save_to_disk('$DATA_DIR')"
+python3 -c "from datasets import load_dataset; load_dataset('${DATA_REPO:-satheesh18/halo-bugfix-v3}').save_to_disk('$DATA_DIR')"
 BASE_DIR=$(python3 -c "from huggingface_hub import snapshot_download as s; print(s('$BASE'))")
 if [ -d "$TRAINED" ]; then TRAINED_DIR=$TRAINED; else
   TRAINED_DIR=$(python3 -c "from huggingface_hub import snapshot_download as s; print(s('$TRAINED', ignore_patterns=['adapter*', '*.pt']))")
