@@ -264,7 +264,7 @@ def _report(rng: random.Random, package: str, target: dict, test_path: str) -> s
     return rng.choice(templates)
 
 
-def _run(files: dict[str, str], command: str, timeout: float = 60.0) -> bool:
+def _run(files: dict[str, str], command: str, timeout: float = 20.0) -> bool:
     with tempfile.TemporaryDirectory() as tmp:
         for path, content in files.items():
             target = Path(tmp, path)
@@ -279,10 +279,13 @@ def _run(files: dict[str, str], command: str, timeout: float = 60.0) -> bool:
         return result.returncode == 0
 
 
-def build_items(tasks: list[dict], targets: list[dict], rng: random.Random, per_task: int, distractors: int) -> list[dict]:
+def _target_items(job: tuple) -> list[dict]:
+    """One target's items, from an rng of its own (seed, task id), so the build parallelises and stays reproducible."""
+    tasks, target, seed, per_task, distractors = job
+    rng = random.Random(f"{seed}:{target['task_id']}")
     items = []
     names_of = {task["task_id"]: set(task["names"]) for task in tasks}
-    for target in targets:
+    if True:
         pool = [t for t in tasks if t is not target and not (names_of[t["task_id"]] & names_of[target["task_id"]])]
         produced = 0
         for kind, mutated in mutants(target["body"], rng, limit=per_task * 4):
@@ -316,7 +319,7 @@ def build_items(tasks: list[dict], targets: list[dict], rng: random.Random, per_
             buggy[f"{package}/core.py"] = _module_source(repo_tasks, {**bodies, target["task_id"]: mutated})
             visible_cmd = f"PYTHONPATH=. python {test_path}"
             if not _run({**reference, **hidden}, TEST_COMMAND):
-                break  # the reference itself fails its tests here: skip this target
+                continue  # the reference fails here (a distractor's tests clash with the target's): redraw
             if _run({**buggy, **hidden}, TEST_COMMAND) or _run(buggy, visible_cmd):
                 continue  # an equivalent mutant, or one the bug report would not reproduce
             items.append(
@@ -332,6 +335,19 @@ def build_items(tasks: list[dict], targets: list[dict], rng: random.Random, per_
                 }
             )
             produced += 1
+    return items
+
+
+def build_items(tasks: list[dict], targets: list[dict], seed: int, per_task: int, distractors: int) -> list[dict]:
+    from multiprocessing import Pool
+
+    jobs = [(tasks, target, seed, per_task, distractors) for target in targets]
+    items = []
+    with Pool(os.cpu_count()) as pool:
+        for done, produced in enumerate(pool.imap(_target_items, jobs, chunksize=1), 1):
+            items.extend(produced)
+            if done % 25 == 0 or done == len(jobs):
+                print(f"  {done}/{len(jobs)} targets, {len(items)} items", file=sys.stderr, flush=True)
     return items
 
 
@@ -357,9 +373,8 @@ def main() -> None:
     cut = int(len(order) * args.eval_fraction)
     eval_targets, train_targets = order[:cut], order[cut:]
 
-    rng = random.Random(args.seed)
-    train = build_items(tasks, train_targets, rng, args.per_task, args.distractors)
-    test = build_items(tasks, eval_targets, rng, args.eval_per_task, args.distractors)
+    train = build_items(tasks, train_targets, args.seed, args.per_task, args.distractors)
+    test = build_items(tasks, eval_targets, args.seed + 1_000_003, args.eval_per_task, args.distractors)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for name, rows in (("train", train), ("test", test)):
