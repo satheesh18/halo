@@ -2,7 +2,7 @@
 # One 4x H200 container (HF Jobs, Modal or any node on the Halo hopper-1.3.0 image): two vLLM servers (TP=1) on
 # GPUs 2 and 3, the GRPO trainer (EP=2) on GPUs 0 and 1. Run from the checkout at /workspace.
 #   CONFIG     the recipe (default competition/bugfix/nemotron-lightning-bugfix-grpo-lora-ep2.yaml)
-#   TRAIN_ARGS extra trainer flags, e.g. "--max_steps 2 --eval_on_start false" for a smoke run
+#   TRAIN_ARGS extra trainer flags, e.g. "--max_steps=2 --eval_on_start=false" for a smoke run
 #   LOG_REPO   HF dataset repo to mirror logs to under runs/$RUN_ID (optional)
 #   OUT_REPO   HF model repo for the final checkpoint (optional)
 set -uo pipefail
@@ -30,6 +30,18 @@ source competition/bugfix/jobs/setup_vllm_venv.sh $OUT
 python3 -c "from huggingface_hub import snapshot_download as s; print(s('$MODEL'))" > $OUT/download.log 2>&1
 echo "download exit $?"
 
+# The dataset is fetched here, with the token, so the trainer can run without one (a private repo stays private).
+DATA_DIR=/tmp/bugfix_data
+python3 -c "from datasets import load_dataset; load_dataset('${DATA_REPO:-satheesh18/halo-bugfix}').save_to_disk('$DATA_DIR')" \
+  > $OUT/dataset.log 2>&1; echo "dataset exit $?"
+RUN_CONFIG=/tmp/run_config.yaml  # the recipe, reading the dataset from disk (the CLI cannot override a list field)
+python3 - <<PY
+import yaml
+config = yaml.safe_load(open("$CONFIG"))
+config["dataset"] = ["$DATA_DIR"]
+yaml.safe_dump(config, open("$RUN_CONFIG", "w"), sort_keys=False)
+PY
+
 # --- rollout servers ---
 for i in 0 1; do
   CUDA_VISIBLE_DEVICES=$((i + 2)) $SENV $VENV/bin/vllm serve $MODEL --port $((8000 + i)) --dtype auto \
@@ -46,8 +58,12 @@ curl -sf localhost:8000/health && curl -sf localhost:8001/health && echo SERVERS
 
 # --- trainer ---
 ( while sleep 600; do mirror; done ) &
+# The trainer runs the policy's code in its sandbox: keep the Hub token out of its environment (the model is public
+# and the dataset is already on disk). On a node that allows user namespaces, SANDBOX=bubblewrap confines it further.
+command -v bwrap >/dev/null && bwrap --unshare-all --ro-bind / / true 2>/dev/null && echo "bubblewrap usable" \
+  || echo "bubblewrap not usable here"
 CUDA_VISIBLE_DEVICES=0,1 DIST_NCCL_TIMEOUT_MINUTES=60 HALO_SANDBOX_BACKEND=${SANDBOX:-local} \
-  torchrun --nproc_per_node=2 scripts/training/grpo/environmental.py $CONFIG ${TRAIN_ARGS:-} > $OUT/trainer.log 2>&1
+  env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN torchrun --nproc_per_node=2 scripts/training/grpo/environmental.py $RUN_CONFIG ${TRAIN_ARGS:-} > $OUT/trainer.log 2>&1
 echo "TRAINER_EXIT $?"
 tail -60 $OUT/trainer.log
 ls -la $OUTPUT_DIR

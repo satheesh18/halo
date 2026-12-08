@@ -288,7 +288,7 @@ def _target_items(job: tuple) -> list[dict]:
     if True:
         pool = [t for t in tasks if t is not target and not (names_of[t["task_id"]] & names_of[target["task_id"]])]
         produced = 0
-        for kind, mutated in mutants(target["body"], rng, limit=per_task * 4):
+        for kind, mutated in mutants(target["body"], rng, limit=per_task * 10):
             if produced >= per_task:
                 break
             chosen, used = [], set(names_of[target["task_id"]])
