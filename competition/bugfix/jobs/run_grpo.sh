@@ -5,6 +5,8 @@
 #   TRAIN_ARGS extra trainer flags, e.g. "--max_steps=2 --eval_on_start=false" for a smoke run
 #   LOG_REPO   HF dataset repo to mirror logs to under runs/$RUN_ID (optional)
 #   OUT_REPO   HF model repo for the final checkpoint (optional)
+#   TINY=1     serve and train the tiny Lightning layout instead (a pipeline check in minutes)
+#   WATCH=N    every N seconds, record py-spy stacks, `ray status` and GPU memory, and mirror the logs
 set -uo pipefail
 cd /workspace
 CONFIG=${CONFIG:-competition/bugfix/nemotron-lightning-bugfix-grpo-lora-ep2.yaml}
@@ -27,8 +29,14 @@ set -x
 nvidia-smi -L
 
 source competition/bugfix/jobs/setup_vllm_venv.sh $OUT
-python3 -c "from huggingface_hub import snapshot_download as s; print(s('$MODEL'))" > $OUT/download.log 2>&1
-echo "download exit $?"
+if [ "${TINY:-0}" = 1 ]; then
+  MODEL=/tmp/tinylight; MAX_MODEL_LEN=${MAX_MODEL_LEN:-16384}
+  python3 tests/gpu/trainers/grpo/test_weight_push_exact.py --family nemotron_h --write-checkpoint $MODEL \
+    > $OUT/download.log 2>&1
+else
+  python3 -c "from huggingface_hub import snapshot_download as s; print(s('$MODEL'))" > $OUT/download.log 2>&1
+fi
+echo "model exit $?"
 
 # The dataset is fetched here, with the token, so the trainer can run without one (a private repo stays private).
 DATA_DIR=/tmp/bugfix_data
@@ -39,6 +47,7 @@ python3 - <<PY
 import yaml
 config = yaml.safe_load(open("$CONFIG"))
 config["dataset"] = ["$DATA_DIR"]
+config["model_name_or_path"] = "$MODEL"
 yaml.safe_dump(config, open("$RUN_CONFIG", "w"), sort_keys=False)
 PY
 
@@ -57,7 +66,19 @@ curl -sf localhost:8000/health && curl -sf localhost:8001/health && echo SERVERS
   || { echo SERVERS_DOWN; tail -60 $OUT/server0.log; exit 1; }
 
 # --- trainer ---
-( while sleep 600; do mirror; done ) &
+if [ -n "${WATCH:-}" ]; then
+  pip install -q py-spy 2>/dev/null || true
+  ( while sleep $WATCH; do
+      { date -u; nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv,noheader
+        ray status 2>&1 | head -30
+        for pid in $(pgrep -f "environmental.py|ray::" | head -12); do
+          echo "== $pid $(tr '\0' ' ' < /proc/$pid/cmdline | cut -c1-120)"; py-spy dump --pid $pid 2>&1 | head -60
+        done; } >> $OUT/stacks.log 2>&1
+      mirror
+    done ) &
+else
+  ( while sleep 600; do mirror; done ) &
+fi
 # The trainer runs the policy's code in its sandbox: keep the Hub token out of its environment (the model is public
 # and the dataset is already on disk). On a node that allows user namespaces, SANDBOX=bubblewrap confines it further.
 command -v bwrap >/dev/null && bwrap --unshare-all --ro-bind / / true 2>/dev/null && echo "bubblewrap usable" \
