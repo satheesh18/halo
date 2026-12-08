@@ -86,8 +86,14 @@ command -v bwrap >/dev/null && bwrap --unshare-all --ro-bind / / true 2>/dev/nul
 # One Ray instance for both ranks: each rank's ray.init joins it, where two ranks starting their own local
 # instances at once can race (a worker that never registers, or an init that waits forever). Started with the
 # trainer's environment, so the actors that run the policy's code hold no token either.
+# Ray, gRPC and the BLAS pools size their threads by the host's CPU count; a job container's thread limit runs out
+# long before that many workers and actors have started ("pthread_create failed: Resource temporarily unavailable").
+export RAY_core_worker_num_server_call_thread=1 RAY_num_server_call_thread=2 RAY_worker_num_grpc_internal_threads=1 \
+  RAY_num_grpc_internal_threads=2 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+echo "threads max $(cat /proc/sys/kernel/threads-max 2>/dev/null), pids.max $(cat /sys/fs/cgroup/pids.max 2>/dev/null), nproc $(nproc)"
 HALO_SANDBOX_BACKEND=${SANDBOX:-local} env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN \
-  ray start --head --num-gpus=0 --include-dashboard=false --disable-usage-stats > $OUT/ray.log 2>&1
+  ray start --head --num-cpus=${RAY_CPUS:-32} --num-gpus=0 --include-dashboard=false --disable-usage-stats \
+  > $OUT/ray.log 2>&1
 echo "ray start exit $?"
 # The weight-transfer group joins the servers' NCCL over loopback sockets, as the servers run (SENV).
 CUDA_VISIBLE_DEVICES=0,1 DIST_NCCL_TIMEOUT_MINUTES=60 HALO_SANDBOX_BACKEND=${SANDBOX:-local} \
