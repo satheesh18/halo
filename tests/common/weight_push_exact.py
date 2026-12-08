@@ -16,6 +16,7 @@ from pathlib import Path
 import requests
 import torch
 import torch.nn.functional as F
+from safetensors.torch import save_file
 from huggingface_hub import snapshot_download
 from transformers import AutoTokenizer
 
@@ -30,7 +31,7 @@ from halo.runtime.collectives import broadcast_from_rank0
 from halo.trainers.grpo.rollout.weight_push import reject_unsyncable_model, sync_weights_to_client
 from halo.weight_sync.registry import resolve_weight_sync_client, rollout_backends
 from tests.common.harness import Ctx
-from tests.common.nemotron_h import write_tiny_lightning_checkpoint
+from tests.common.nemotron_h import BIAS_SLOT, write_tiny_lightning_checkpoint
 from tests.common.models import (
     BAILING_MOE_LING_MINI,
     GEMMA4_26B_A4B,
@@ -131,7 +132,7 @@ _NOISE_MARGIN = 2
 _BAR_FLOOR = 1e-5
 _CONTROL_SCALE = 1.01
 # A text attention weight past the first layer, whichever layer type the family starts with.
-_CONTROL_TENSOR = re.compile(r"layers\.\d*[1-9]\.(self_attn|attention)\.")
+_CONTROL_TENSOR = re.compile(r"layers\.\d*[1-9]\.((self_attn|attention)\.|mixer\.[qkvo]_proj\.)")
 # A DSA or QSA indexer weight only ranks keys, and scaling it leaves the ranking where it was. A projector maps image
 # features into the text tower, which a text row never carries.
 _NO_TEXT_ROW_REACHES = re.compile(r"vision|visual|audio|mtp|indexer|multi_modal_projector")
@@ -187,7 +188,14 @@ def write_tiny_checkpoint_if_asked(row: argparse.Namespace) -> None:
     if row.family == "nemotron_h":
         # Lightning's own layout (release config, keys at the root, fp32 router bias) at the roster's widths, with the
         # release's vocabulary so the rows' token ids exist in the served embedding.
-        write_tiny_lightning_checkpoint(row.write_checkpoint, vocab_size=len(tokenizer))
+        tensors = write_tiny_lightning_checkpoint(row.write_checkpoint, vocab_size=len(tokenizer))
+        # Init leaves the router bias at zero, which uninitialized engine storage can match by chance; a release's is
+        # not, and only a nonzero one shows whether a push that leaves it out moves the server.
+        generator = torch.Generator().manual_seed(1)
+        for key, value in tensors.items():
+            if key.endswith(BIAS_SLOT):
+                tensors[key] = torch.randn(value.shape, generator=generator, dtype=torch.float32)
+        save_file(tensors, Path(row.write_checkpoint) / "model.safetensors", metadata={"format": "pt"})
     else:
         build_tiny_family_checkpoint(TINY_MOE_FAMILIES[row.family], str(row.write_checkpoint), tokenizer)
     log(f"wrote {row.family}'s tiny checkpoint to {row.write_checkpoint}")
