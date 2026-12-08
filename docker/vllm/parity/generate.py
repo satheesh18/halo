@@ -179,10 +179,15 @@ FIXTURES = (
 )
 # The negative control is every fixture the export rewrite acts on, read off the spec field the
 # rewrite itself reads, so a family that starts declaring it gets its control without an edit here.
+# Nemotron-H is the exception: its rewrite restores the release's own config.json, which vLLM 0.32.0 parses
+# natively either way (check.py reads the two as the same model), so it has nothing to refuse.
+_REWRITE_REDUNDANT_ON_VLLM = frozenset({"nemotron_h"})
 UNPARSEABLE = tuple(
     fixture
     for fixture in FIXTURES
-    if (spec := find_moe_family_spec(fixture.model_type)) and spec.exports_source_config_schema
+    if (spec := find_moe_family_spec(fixture.model_type))
+    and spec.exports_source_config_schema
+    and fixture.model_type not in _REWRITE_REDUNDANT_ON_VLLM
 )
 
 

@@ -56,6 +56,7 @@ def test_a_targeted_fix_solves_without_paying_the_economy():
     components = _components(trajectory)
     assert components["reward/objective"] == 1.0
     assert components["reward/tool_economy"] == 0.0
+    assert env.rollout_metrics(trajectory)["outcome/solve_rate"] == 1.0
     env.close()
 
 

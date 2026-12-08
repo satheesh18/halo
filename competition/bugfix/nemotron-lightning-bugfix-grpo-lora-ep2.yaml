@@ -1,0 +1,140 @@
+# Online environmental GRPO: NVIDIA Nemotron 3.5 Lightning fixing bugs in small Python repositories with fewer tool
+# calls. LoRA (attention, Mamba, routed experts), EP=2, KL-free with IS bands as the trust region.
+#
+# Layout (one 4x H200 node): trainer on GPUs 0,1 (EP=2), two vLLM 0.32.0 servers TP=1 on GPUs 2 and 3.
+# Serve each with: --weight-transfer-config '{"backend":"nccl"}' --moe-backend triton --return-tokens-as-token-ids
+#   --logprobs-mode processed_logprobs --enable-prefix-caching --mamba-ssm-cache-dtype float32
+#   --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser nemotron_v3
+# Launch: CUDA_VISIBLE_DEVICES=0,1 DIST_NCCL_TIMEOUT_MINUTES=60 torchrun --nproc_per_node=2 \
+#   scripts/training/grpo/environmental.py competition/bugfix/nemotron-lightning-bugfix-grpo-lora-ep2.yaml
+# Online weight sync for Nemotron-H is this fork's change (halo/models/moe/family_specs.py): the router's
+# e_score_correction_bias is pushed with the weights, as vLLM's GateLinear holds it as a parameter.
+
+# --- Model ---
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+pad_token: <unk>
+
+# --- Parallelism ---
+expert_parallel_size: 2               # 128 routed experts -> 64/rank
+fsdp_reshard_after_forward: false     # ZeRO-2 for the non-expert params; ZeRO-3 is refused under EP
+fp32_grad_reduce: true
+
+# --- LoRA ---
+use_peft: true
+lora_r: 32                            # a multiple of 8: the grouped expert kernel's stride
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- in_proj
+- out_proj
+- up_proj
+- down_proj
+merge_expert_lora_on_save: true       # each save is a servable full checkpoint
+
+# --- Environment ---
+environment_type: bugfix
+max_turns: 12
+environment_kwargs:
+  code_timeout: 20.0
+  free_tool_calls: 3                  # list/read, edit, run: a careful fix needs about three
+  tool_call_price: 0.04               # per call past the free ones, solved episodes only
+  tool_economy_cap: 0.4               # a solved episode always earns at least 0.6
+  grade_timeout: 60.0
+  max_tool_calls_per_turn: 3
+  no_tool_use_penalty: 0.0            # a fix needs an edit anyway; a bare reply earns nothing
+  turn_overflow_penalty: 0.2
+  length_cutoff_penalty: 0.05
+  tool_error_penalty: 0.02
+  tool_success_reward: 0.0            # pay for outcomes, not for calls
+  max_length_cutoff_recoveries: 2
+
+rewards:
+  - source: environment
+
+# --- Ray workers ---
+rollout_actor_budget: 64
+max_concurrent_rollouts: 64
+
+# --- vLLM servers ---
+rollout_server_configs:
+- url: "http://localhost:8000"
+  group_port: 51216
+- url: "http://localhost:8001"
+  group_port: 51217
+rollout_connection_timeout: 600.0
+request_timeout: 600.0
+max_retries: 1
+episode_timeout: 1500
+
+# --- Rollout generation ---
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 6144              # per turn, reasoning included
+rollout_max_answer_tokens: 3072       # room for a tool call after the reasoning cap
+rollout_max_episode_tokens: 32768
+
+enable_prefetch: true
+
+# --- Dataset ---
+dataset:
+- satheesh18/halo-bugfix
+context_fields: [files, source_files, hidden_tests, test_command]
+test_size: null                       # unset keeps the dataset's own test split as the eval set
+max_prompt_length: null
+
+# --- GRPO objective ---
+num_generations: 8
+use_chunked_grpo_logprobs: true       # 131k vocab
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+isr_geo_band_min: 0.95
+isr_geo_band_max: 1.05
+isr_veto_min: 1.0e-4
+skip_update_masked_frac: 0.4
+early_stop_on_skipped_updates: true
+scale_rewards: batch
+scale_rewards_std_floor: 0.2
+drop_degenerate_groups: true
+balance_token_mass: true
+mask_truncated_completions: false
+num_generations_eval: 1
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+eval_rollout_batch_size: 64
+gradient_accumulation_steps: 16       # dp 2 x 16 = 32 episodes/step = 4 tasks x 8
+max_steps: 80
+learning_rate: 2.0e-05                # LoRA
+lr_scheduler_type: cosine
+warmup_steps: 5
+
+moe_balancing: none
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Output ---
+output_dir: checkpoints/nemotron-lightning-bugfix-grpo
+save_steps: 20
+save_total_limit: 2
+save_only_model: true
+
+# --- Eval ---
+eval_strategy: steps
+eval_steps: 20
+eval_on_start: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+log_completions: true
+save_completions: true
+num_completions_to_print: 2
+remove_unused_columns: false

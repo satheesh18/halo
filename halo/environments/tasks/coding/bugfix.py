@@ -17,7 +17,7 @@ import logging
 from typing import Any
 
 from halo.config_validation import require_finite
-from halo.environments.episodes.episode_keys import COMPLETED_KEY, CONTEXT_KEY
+from halo.environments.episodes.episode_keys import COMPLETED_KEY, CONTEXT_KEY, SOLVE_RATE_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import Trajectory
 from halo.environments.tasks.coding.swe import _ACTIVE_SESSION, SweEnvironment
@@ -172,7 +172,7 @@ Work efficiently: every tool call costs time. Read only what you need, make the 
         metrics = super().rollout_metrics(trajectory)
         calls = float(trajectory.info.get(TOTAL_TOOL_CALLS_KEY, 0))
         solved = bool(trajectory.info.get(SOLVED_KEY))
-        metrics["episode/bugfix_solved"] = float(solved)
+        metrics[SOLVE_RATE_KEY] = float(solved)  # the verdict evals count as solved, whatever the shaped reward
         metrics["episode/bugfix_tool_calls"] = calls
         if solved:
             metrics["episode/bugfix_tool_calls_when_solved"] = calls

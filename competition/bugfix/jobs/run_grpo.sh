@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# One 4x H200 container (HF Jobs, Modal or any node on the Halo hopper-1.3.0 image): two vLLM servers (TP=1) on
+# GPUs 2 and 3, the GRPO trainer (EP=2) on GPUs 0 and 1. Run from the checkout at /workspace.
+#   CONFIG     the recipe (default competition/bugfix/nemotron-lightning-bugfix-grpo-lora-ep2.yaml)
+#   TRAIN_ARGS extra trainer flags, e.g. "--max_steps 2 --eval_on_start false" for a smoke run
+#   LOG_REPO   HF dataset repo to mirror logs to under runs/$RUN_ID (optional)
+#   OUT_REPO   HF model repo for the final checkpoint (optional)
+set -uo pipefail
+cd /workspace
+CONFIG=${CONFIG:-competition/bugfix/nemotron-lightning-bugfix-grpo-lora-ep2.yaml}
+MODEL=${MODEL:-nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16}
+RUN_ID=${RUN_ID:-grpo}
+OUT=/tmp/out; mkdir -p $OUT
+exec > >(tee -a $OUT/job.log) 2>&1
+OUTPUT_DIR=$(python3 -c "import yaml,sys; print(yaml.safe_load(open('$CONFIG'))['output_dir'])")
+
+mirror() {  # copy logs (and completions) up while the run goes, so a killed job still leaves its record
+  [ -n "${LOG_REPO:-}" ] || return 0
+  mkdir -p $OUT/completions; cp -r $OUTPUT_DIR/completions/. $OUT/completions/ 2>/dev/null || true
+  python3 - <<PY || true
+from huggingface_hub import upload_folder
+upload_folder(folder_path="$OUT", path_in_repo="runs/$RUN_ID", repo_id="$LOG_REPO", repo_type="dataset")
+PY
+}
+trap mirror EXIT
+set -x
+nvidia-smi -L
+
+source competition/bugfix/jobs/setup_vllm_venv.sh $OUT
+python3 -c "from huggingface_hub import snapshot_download as s; print(s('$MODEL'))" > $OUT/download.log 2>&1
+echo "download exit $?"
+
+# --- rollout servers ---
+for i in 0 1; do
+  CUDA_VISIBLE_DEVICES=$((i + 2)) $SENV $VENV/bin/vllm serve $MODEL --port $((8000 + i)) --dtype auto \
+    --weight-transfer-config '{"backend":"nccl"}' --moe-backend triton --return-tokens-as-token-ids \
+    --logprobs-mode processed_logprobs --enable-prefix-caching --mamba-ssm-cache-dtype float32 \
+    --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser nemotron_v3 \
+    --max-model-len ${MAX_MODEL_LEN:-40960} --gpu-memory-utilization 0.88 > $OUT/server$i.log 2>&1 &
+done
+for i in $(seq 1 360); do
+  curl -sf localhost:8000/health >/dev/null && curl -sf localhost:8001/health >/dev/null && break; sleep 5
+done
+curl -sf localhost:8000/health && curl -sf localhost:8001/health && echo SERVERS_UP \
+  || { echo SERVERS_DOWN; tail -60 $OUT/server0.log; exit 1; }
+
+# --- trainer ---
+( while sleep 600; do mirror; done ) &
+CUDA_VISIBLE_DEVICES=0,1 DIST_NCCL_TIMEOUT_MINUTES=60 HALO_SANDBOX_BACKEND=${SANDBOX:-local} \
+  torchrun --nproc_per_node=2 scripts/training/grpo/environmental.py $CONFIG ${TRAIN_ARGS:-} > $OUT/trainer.log 2>&1
+echo "TRAINER_EXIT $?"
+tail -60 $OUT/trainer.log
+ls -la $OUTPUT_DIR
+
+if [ -n "${OUT_REPO:-}" ]; then
+  LAST=$(ls -d $OUTPUT_DIR/checkpoint-* 2>/dev/null | sort -t- -k2 -n | tail -1)
+  [ -n "$LAST" ] && python3 - <<PY
+from huggingface_hub import create_repo, upload_folder
+create_repo("$OUT_REPO", private=True, exist_ok=True)
+upload_folder(folder_path="$LAST", repo_id="$OUT_REPO", ignore_patterns=["optimizer*", "rng_state*", "*.pt"])
+print("uploaded $LAST to $OUT_REPO")
+PY
+fi
