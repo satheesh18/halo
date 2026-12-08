@@ -8,7 +8,8 @@ one module; an AST mutation breaks the target. A mutant is kept only if the hidd
 repository, fail on the mutant, and the visible test fails on it too, so every bug report is reproducible and every
 item is solvable by the reference fix.
 
-Splits are by target task, so no eval target function is ever a training target. A new --seed draws new repositories
+Splits are by task, and a repository's distractors come from its own split, so no function of an eval item appears
+anywhere in the training split, as a target or as a distractor. A new --seed draws new repositories
 (distractors, mutation sites, report wording), which is how fresh eval items are made.
 
     python competition/bugfix/make_dataset.py --out /tmp/bugfix --seed 0 [--push your-name/halo-bugfix]
@@ -18,14 +19,18 @@ import argparse
 import ast
 import copy
 import json
+import logging
 import os
 import random
-import re
 import subprocess
-import sys
 import tempfile
 from collections.abc import Iterator
+from multiprocessing import Pool
 from pathlib import Path
+
+from datasets import Dataset, DatasetDict, load_dataset
+
+logger = logging.getLogger(__name__)
 
 SOURCE = "evalplus/mbppplus"
 TEST_COMMAND = "PYTHONPATH=. python tests/hidden_check.py"
@@ -198,8 +203,6 @@ def split_code(code: str) -> tuple[list[str], list[str], str] | None:
 
 
 def load_tasks() -> list[dict]:
-    from datasets import load_dataset
-
     tasks = []
     for row in load_dataset(SOURCE, split="test"):
         packed = split_code(row["code"])
@@ -232,7 +235,7 @@ def _module_source(tasks: list[dict], bodies: dict[str, str]) -> str:
 
 def _visible_test(package: str, task: dict) -> str:
     lines = [f"from {package}.core import *", *task["test_imports"], ""]
-    lines += [assertion for assertion in task["test_list"]]
+    lines += list(task["test_list"])
     lines += ["", "print('all visible tests passed')"]
     return "\n".join(lines) + "\n"
 
@@ -272,7 +275,11 @@ def _run(files: dict[str, str], command: str, timeout: float = 20.0) -> bool:
             target.write_text(content)
         try:
             result = subprocess.run(
-                ["bash", "-c", command], cwd=tmp, capture_output=True, timeout=timeout, env={**os.environ, "PYTHONHASHSEED": "0"}
+                ["bash", "-c", command],
+                cwd=tmp,
+                capture_output=True,
+                timeout=timeout,
+                env={**os.environ, "PYTHONHASHSEED": "0"},
             )
         except subprocess.TimeoutExpired:
             return False
@@ -281,74 +288,89 @@ def _run(files: dict[str, str], command: str, timeout: float = 20.0) -> bool:
 
 def _target_items(job: tuple) -> list[dict]:
     """One target's items, from an rng of its own (seed, task id), so the build parallelises and stays reproducible."""
-    tasks, target, seed, per_task, distractors = job
+    split, target, seed, per_task, distractors = job
     rng = random.Random(f"{seed}:{target['task_id']}")
     items = []
-    names_of = {task["task_id"]: set(task["names"]) for task in tasks}
-    if True:
-        pool = [t for t in tasks if t is not target and not (names_of[t["task_id"]] & names_of[target["task_id"]])]
-        produced = 0
-        for kind, mutated in mutants(target["body"], rng, limit=per_task * 10):
-            if produced >= per_task:
+    names_of = {task["task_id"]: set(task["names"]) for task in split}
+    pool = [t for t in split if t is not target and not (names_of[t["task_id"]] & names_of[target["task_id"]])]
+    produced = 0
+    for kind, mutated in mutants(target["body"], rng, limit=per_task * 10):
+        if produced >= per_task:
+            break
+        chosen, used = [], set(names_of[target["task_id"]])
+        for task in rng.sample(pool, min(len(pool), 4 * distractors)):
+            if len(chosen) == distractors:
                 break
-            chosen, used = [], set(names_of[target["task_id"]])
-            for task in rng.sample(pool, min(len(pool), 4 * distractors)):
-                if len(chosen) == distractors:
-                    break
-                if names_of[task["task_id"]] & used:
-                    continue
-                chosen.append(task)
-                used |= names_of[task["task_id"]]
-            repo_tasks = chosen + [target]
-            rng.shuffle(repo_tasks)
-            package = rng.choice(PACKAGES)
-            func = target["names"][-1]
-            test_path = f"tests/test_{func}.py"
-            bodies = {t["task_id"]: t["body"] for t in repo_tasks}
-            reference = {
-                f"{package}/__init__.py": "",
-                f"{package}/core.py": _module_source(repo_tasks, bodies),
-                test_path: _visible_test(package, target),
-                "README.md": f"# {package}\n\nSmall utility functions. Tests live in `tests/`; run one with "
-                f"`PYTHONPATH=. python tests/<file>.py`.\n",
+            if names_of[task["task_id"]] & used:
+                continue
+            chosen.append(task)
+            used |= names_of[task["task_id"]]
+        repo_tasks = chosen + [target]
+        rng.shuffle(repo_tasks)
+        package = rng.choice(PACKAGES)
+        func = target["names"][-1]
+        test_path = f"tests/test_{func}.py"
+        bodies = {t["task_id"]: t["body"] for t in repo_tasks}
+        reference = {
+            f"{package}/__init__.py": "",
+            f"{package}/core.py": _module_source(repo_tasks, bodies),
+            test_path: _visible_test(package, target),
+            "README.md": f"# {package}\n\nSmall utility functions. Tests live in `tests/`; run one with "
+            f"`PYTHONPATH=. python tests/<file>.py`.\n",
+        }
+        for task in chosen[:2]:
+            reference[f"tests/test_{task['names'][-1]}.py"] = _visible_test(package, task)
+        hidden = {"tests/hidden_check.py": _hidden_test(package, repo_tasks, target)}
+        buggy = dict(reference)
+        buggy[f"{package}/core.py"] = _module_source(repo_tasks, {**bodies, target["task_id"]: mutated})
+        visible_cmd = f"PYTHONPATH=. python {test_path}"
+        if not _run({**reference, **hidden}, TEST_COMMAND):
+            continue  # the reference fails here (a distractor's tests clash with the target's): redraw
+        if _run({**buggy, **hidden}, TEST_COMMAND) or _run(buggy, visible_cmd):
+            continue  # an equivalent mutant, or one the bug report would not reproduce
+        items.append(
+            {
+                "prompt": _report(rng, package, target, test_path),
+                "files": json.dumps(buggy),
+                "source_files": json.dumps([f"{package}/core.py"]),
+                "hidden_tests": json.dumps(hidden),
+                "test_command": TEST_COMMAND,
+                "task_id": target["task_id"],
+                "mutation": kind,
+                "reference_patch": json.dumps({f"{package}/core.py": reference[f"{package}/core.py"]}),
             }
-            for task in chosen[:2]:
-                reference[f"tests/test_{task['names'][-1]}.py"] = _visible_test(package, task)
-            hidden = {"tests/hidden_check.py": _hidden_test(package, repo_tasks, target)}
-            buggy = dict(reference)
-            buggy[f"{package}/core.py"] = _module_source(repo_tasks, {**bodies, target["task_id"]: mutated})
-            visible_cmd = f"PYTHONPATH=. python {test_path}"
-            if not _run({**reference, **hidden}, TEST_COMMAND):
-                continue  # the reference fails here (a distractor's tests clash with the target's): redraw
-            if _run({**buggy, **hidden}, TEST_COMMAND) or _run(buggy, visible_cmd):
-                continue  # an equivalent mutant, or one the bug report would not reproduce
-            items.append(
-                {
-                    "prompt": _report(rng, package, target, test_path),
-                    "files": json.dumps(buggy),
-                    "source_files": json.dumps([f"{package}/core.py"]),
-                    "hidden_tests": json.dumps(hidden),
-                    "test_command": TEST_COMMAND,
-                    "task_id": target["task_id"],
-                    "mutation": kind,
-                    "reference_patch": json.dumps({f"{package}/core.py": reference[f"{package}/core.py"]}),
-                }
-            )
-            produced += 1
+        )
+        produced += 1
     return items
 
 
-def build_items(tasks: list[dict], targets: list[dict], seed: int, per_task: int, distractors: int) -> list[dict]:
-    from multiprocessing import Pool
-
-    jobs = [(tasks, target, seed, per_task, distractors) for target in targets]
+def build_items(split: list[dict], seed: int, per_task: int, distractors: int) -> list[dict]:
+    """Items for every task of a split, each repository drawing its distractors from the same split."""
+    jobs = [(split, target, seed, per_task, distractors) for target in split]
     items = []
     with Pool(os.cpu_count()) as pool:
         for done, produced in enumerate(pool.imap(_target_items, jobs, chunksize=1), 1):
             items.extend(produced)
             if done % 25 == 0 or done == len(jobs):
-                print(f"  {done}/{len(jobs)} targets, {len(items)} items", file=sys.stderr, flush=True)
+                logger.info(f"{done}/{len(jobs)} targets, {len(items)} items")
     return items
+
+
+def _reference_functions(rows: list[dict]) -> set[str]:
+    """Every function, as normalized source, of the reference repositories behind these items."""
+    functions = set()
+    for row in rows:
+        for source in json.loads(row["reference_patch"]).values():
+            functions |= {ast.unparse(node) for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)}
+    return functions
+
+
+def verify_disjoint_splits(train: list[dict], test: list[dict]) -> None:
+    """Raise if any function of a test repository also appears in a training repository."""
+    shared = _reference_functions(train) & _reference_functions(test)
+    if shared:
+        names = sorted(source.split("(")[0].removeprefix("def ") for source in shared)
+        raise ValueError(f"{len(shared)} functions appear in both splits: {names[:10]}")
 
 
 def main() -> None:
@@ -363,9 +385,10 @@ def main() -> None:
     parser.add_argument("--max_tasks", type=int, default=None)
     parser.add_argument("--push", default=None, help="HF dataset repo to push train/test splits to")
     args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     tasks = load_tasks()
-    print(f"{len(tasks)} packable tasks from {SOURCE}", file=sys.stderr)
+    logger.info(f"{len(tasks)} packable tasks from {SOURCE}")
     order = sorted(tasks, key=lambda t: t["task_id"])
     random.Random(args.split_seed).shuffle(order)
     if args.max_tasks:
@@ -373,8 +396,9 @@ def main() -> None:
     cut = int(len(order) * args.eval_fraction)
     eval_targets, train_targets = order[:cut], order[cut:]
 
-    train = build_items(tasks, train_targets, args.seed, args.per_task, args.distractors)
-    test = build_items(tasks, eval_targets, args.seed + 1_000_003, args.eval_per_task, args.distractors)
+    train = build_items(train_targets, args.seed, args.per_task, args.distractors)
+    test = build_items(eval_targets, args.seed + 1_000_003, args.eval_per_task, args.distractors)
+    verify_disjoint_splits(train, test)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for name, rows in (("train", train), ("test", test)):
@@ -384,15 +408,13 @@ def main() -> None:
     kinds = {}
     for row in train + test:
         kinds[row["mutation"]] = kinds.get(row["mutation"], 0) + 1
-    print(json.dumps({"train": len(train), "test": len(test), "mutations": kinds}), file=sys.stderr)
+    logger.info(json.dumps({"train": len(train), "test": len(test), "mutations": kinds}))
 
     if args.push:
-        from datasets import Dataset, DatasetDict
-
         DatasetDict({"train": Dataset.from_list(train), "test": Dataset.from_list(test)}).push_to_hub(
             args.push, private=True
         )
-        print(f"pushed to {args.push}", file=sys.stderr)
+        logger.info(f"pushed to {args.push}")
 
 
 if __name__ == "__main__":
