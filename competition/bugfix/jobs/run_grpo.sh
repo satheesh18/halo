@@ -83,7 +83,9 @@ fi
 # and the dataset is already on disk). On a node that allows user namespaces, SANDBOX=bubblewrap confines it further.
 command -v bwrap >/dev/null && bwrap --unshare-all --ro-bind / / true 2>/dev/null && echo "bubblewrap usable" \
   || echo "bubblewrap not usable here"
+# The weight-transfer group joins the servers' NCCL over loopback sockets, as the servers run (SENV).
 CUDA_VISIBLE_DEVICES=0,1 DIST_NCCL_TIMEOUT_MINUTES=60 HALO_SANDBOX_BACKEND=${SANDBOX:-local} \
+  VLLM_GROUP_HOST=127.0.0.1 NCCL_IB_DISABLE=1 NCCL_NET=Socket \
   env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN torchrun --nproc_per_node=2 scripts/training/grpo/environmental.py $RUN_CONFIG ${TRAIN_ARGS:-} > $OUT/trainer.log 2>&1
 echo "TRAINER_EXIT $?"
 tail -60 $OUT/trainer.log
