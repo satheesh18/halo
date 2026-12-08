@@ -12,8 +12,10 @@ The tool economy prices a solved episode's calls past ``free_tool_calls`` (``rew
 solved episode always outscores an unsolved one; unsolved episodes pay nothing, so giving up early never pays.
 """
 
+import dataclasses
 import json
 import logging
+import re
 from typing import Any
 
 from halo.config_validation import require_finite
@@ -33,6 +35,14 @@ TEST_COMMAND_KEY = "test_command"  # shell command whose zero exit means solved
 
 SOLVED_KEY = "bugfix_solved"
 
+# A model that ran `pwd` often passes the sandbox's absolute path back; it names a file in the workspace all the same.
+_WORKSPACE_PREFIX = re.compile(r"^(?:.*/halo_sandbox_[^/]+/|/workspace/|\./)")
+_PATH_TOOLS = ("read_file", "write_file", "edit_file", "list_files")
+
+
+def _relative_path(path: str) -> str:
+    return _WORKSPACE_PREFIX.sub("", path, count=1) if isinstance(path, str) else path
+
 
 def _decode(value: Any) -> Any:
     """Dataset columns arrive as JSON strings (Arrow cannot hold a free-form dict column across rows)."""
@@ -45,7 +55,7 @@ class BugFixEnvironment(SweEnvironment):
 
     SYSTEM_PROMPT = """You are an expert software engineer fixing a bug in a small Python repository. The repository is already in your workspace.
 
-Tools: list_files, read_file, edit_file (replace one exact snippet), write_file, run_bash_command, run_code.
+Tools: list_files, read_file, edit_file (replace one exact snippet), write_file, run_bash_command, run_code. File paths are relative to the repository root (for example `pkg/core.py`), and commands run there.
 
 Work efficiently: every tool call costs time. Read only what you need, make the smallest correct fix with edit_file, run the failing test once to confirm, then reply with a one-line summary of the fix and stop calling tools. Do not modify or delete tests: only the source files are graded, against tests you cannot see."""
 
@@ -76,10 +86,28 @@ Work efficiently: every tool call costs time. Read only what you need, make the 
             test_function=lambda trajectory: False,
             **kwargs,
         )
+        self._accept_workspace_paths()
         self.free_tool_calls = int(free_tool_calls)
         self.tool_call_price = float(tool_call_price)
         self.tool_economy_cap = float(tool_economy_cap)
         self.grade_timeout = float(grade_timeout)
+
+    def _accept_workspace_paths(self) -> None:
+        """File tools take a workspace-absolute path as the relative one it names; any other absolute path still
+        fails as unsafe."""
+        for name in _PATH_TOOLS:
+            tool = self.registry.get(name)
+            if tool is None or tool.handler is None:
+                continue
+            handler = tool.handler
+            key = "directory" if name == "list_files" else "path"
+
+            def relative(*args, _handler=handler, _key=key, **kwargs):
+                if _key in kwargs:
+                    kwargs[_key] = _relative_path(kwargs[_key])
+                return _handler(*args, **kwargs)
+
+            self.registry.register(dataclasses.replace(tool, handler=relative))
 
     @staticmethod
     def _edit_tool() -> NativeToolRegistry:

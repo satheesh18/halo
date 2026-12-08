@@ -97,5 +97,14 @@ def test_edit_file_refuses_ambiguous_or_missing_snippets():
     env.close()
 
 
+@pytest.mark.cpu
+def test_a_workspace_absolute_path_names_the_relative_file():
+    env = _env()
+    absolute = "/tmp/halo_sandbox_abc123/pkg/core.py"
+    trajectory = _episode(env, [_call("edit_file", path=absolute, old="a - b", new="a + b")])
+    assert _components(trajectory)["reward/objective"] == 1.0
+    env.close()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
