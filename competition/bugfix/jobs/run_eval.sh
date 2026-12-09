@@ -35,6 +35,7 @@ fi
 
 # Each model gets two GPUs, one server each; its (seed, split) pairs are dealt alternately over the two.
 MODELS=("$BASE_DIR" "$TRAINED_DIR")
+PIDS=()
 for m in 0 1; do
   PAIRS=(); for s in $SEEDS; do for p in ${SPLITS:-test}; do PAIRS+=("$s:$p"); done; done
   for half in 0 1; do
@@ -43,7 +44,9 @@ for m in 0 1; do
     [ -n "$MINE" ] || continue
     GPU=$g PORT=$((8100 + g)) SENV="$SENV" PAIRS="$MINE" env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN \
       bash competition/bugfix/eval.sh "${MODELS[$m]}" 0 "$DATA_DIR" &
+    PIDS+=($!)
   done
 done
-wait
+# Wait on the scorings only: a bare `wait` (bash 5.2) also waits for the log's `tee`, which never ends, and hangs.
+wait "${PIDS[@]}"
 for f in $EVAL_OUT/*.summary.json; do echo "$f"; cat "$f"; done
