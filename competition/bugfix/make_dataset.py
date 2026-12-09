@@ -267,6 +267,20 @@ def _report(rng: random.Random, package: str, target: dict, test_path: str) -> s
     return rng.choice(templates)
 
 
+def _prose_report(rng: random.Random, package: str, target: dict, failing_check: str) -> str:
+    """A report with no test to run: the spec and one check that fails, so the agent has to reproduce it itself."""
+    func = target["names"][-1]
+    summary = target["prompt"].strip().splitlines()[0]
+    templates = [
+        f"`{func}` in `{package}/core.py` returns wrong results. It should do this: {summary}\n\n"
+        f"For example, this check fails:\n\n```python\n{failing_check}\n```\n\nThere is no test for it yet.",
+        f"Issue: {func} is broken.\n\n{summary}\n\nThis should hold but does not: `{failing_check}`.",
+        f"A user reports that `{func}` from the `{package}` package misbehaves. Spec: {summary}\n\n"
+        f"They expected `{failing_check}` to pass. Please fix the implementation.",
+    ]
+    return rng.choice(templates)
+
+
 def _run(files: dict[str, str], command: str, timeout: float = 20.0) -> bool:
     with tempfile.TemporaryDirectory() as tmp:
         for path, content in files.items():
@@ -286,9 +300,40 @@ def _run(files: dict[str, str], command: str, timeout: float = 20.0) -> bool:
         return result.returncode == 0
 
 
+def _failing_check(files: dict[str, str], package: str, task: dict) -> str | None:
+    """The first of the task's visible asserts that fails on ``files``, or None if all pass."""
+    for check in task["test_list"]:
+        script = "\n".join([f"from {package}.core import *", *task["test_imports"], check]) + "\n"
+        if not _run({**files, "tests/_check.py": script}, "PYTHONPATH=. python tests/_check.py"):
+            return check
+    return None
+
+
+def _second_bug(
+    rng: random.Random,
+    files: dict[str, str],
+    hidden: dict[str, str],
+    package: str,
+    repo_tasks: list[dict],
+    bodies: dict[str, str],
+    task: dict,
+) -> tuple[str, str] | None:
+    """(kind, mutated source) of a bug in ``task`` that fails both its own visible test and the hidden tests alone."""
+    module = f"{package}/core.py"
+    visible_cmd = f"PYTHONPATH=. python tests/test_{task['names'][-1]}.py"
+    for kind, mutated in mutants(task["body"], rng, limit=10):
+        only = {**files, module: _module_source(repo_tasks, {**bodies, task["task_id"]: mutated})}
+        if not _run({**only, **hidden}, TEST_COMMAND) and not _run(only, visible_cmd):
+            return kind, mutated
+    return None
+
+
 def _target_items(job: tuple) -> list[dict]:
-    """One target's items, from an rng of its own (seed, task id), so the build parallelises and stays reproducible."""
-    split, target, seed, per_task, distractors = job
+    """One target's items, from an rng of its own (seed, task id), so the build parallelises and stays reproducible.
+
+    ``bugs=2`` adds a second bug in a distractor with a visible test; ``prose`` removes the target's visible test and
+    reports the bug as a spec plus one failing check, so the agent has to reproduce it itself."""
+    split, target, seed, per_task, distractors, bugs, prose = job
     rng = random.Random(f"{seed}:{target['task_id']}")
     items = []
     names_of = {task["task_id"]: set(task["names"]) for task in split}
@@ -305,15 +350,18 @@ def _target_items(job: tuple) -> list[dict]:
                 continue
             chosen.append(task)
             used |= names_of[task["task_id"]]
+        if bugs > 1 and not chosen:
+            continue
         repo_tasks = chosen + [target]
         rng.shuffle(repo_tasks)
         package = rng.choice(PACKAGES)
+        module = f"{package}/core.py"
         func = target["names"][-1]
         test_path = f"tests/test_{func}.py"
         bodies = {t["task_id"]: t["body"] for t in repo_tasks}
         reference = {
             f"{package}/__init__.py": "",
-            f"{package}/core.py": _module_source(repo_tasks, bodies),
+            module: _module_source(repo_tasks, bodies),
             test_path: _visible_test(package, target),
             "README.md": f"# {package}\n\nSmall utility functions. Tests live in `tests/`; run one with "
             f"`PYTHONPATH=. python tests/<file>.py`.\n",
@@ -321,32 +369,59 @@ def _target_items(job: tuple) -> list[dict]:
         for task in chosen[:2]:
             reference[f"tests/test_{task['names'][-1]}.py"] = _visible_test(package, task)
         hidden = {"tests/hidden_check.py": _hidden_test(package, repo_tasks, target)}
-        buggy = dict(reference)
-        buggy[f"{package}/core.py"] = _module_source(repo_tasks, {**bodies, target["task_id"]: mutated})
-        visible_cmd = f"PYTHONPATH=. python {test_path}"
         if not _run({**reference, **hidden}, TEST_COMMAND):
             continue  # the reference fails here (a distractor's tests clash with the target's): redraw
-        if _run({**buggy, **hidden}, TEST_COMMAND) or _run(buggy, visible_cmd):
-            continue  # an equivalent mutant, or one the bug report would not reproduce
+        mutated_bodies = {target["task_id"]: mutated}
+        kinds = [kind]
+        second = None
+        if bugs > 1:
+            second = chosen[0]
+            found = _second_bug(rng, reference, hidden, package, repo_tasks, bodies, second)
+            if found is None:
+                continue
+            kinds.append(found[0])
+            mutated_bodies[second["task_id"]] = found[1]
+        buggy = dict(reference)
+        buggy[module] = _module_source(repo_tasks, {**bodies, **mutated_bodies})
+        target_only = {**reference, module: _module_source(repo_tasks, {**bodies, target["task_id"]: mutated})}
+        if _run({**target_only, **hidden}, TEST_COMMAND):
+            continue  # an equivalent mutant
+        if prose:
+            del buggy[test_path]
+            check = _failing_check(target_only, package, target)
+            if check is None:
+                continue  # no example in the spec shows the bug
+            prompt = _prose_report(rng, package, target, check)
+        else:
+            if _run(target_only, f"PYTHONPATH=. python {test_path}"):
+                continue  # the bug report would not reproduce
+            prompt = _report(rng, package, target, test_path)
+        if second is not None:
+            prompt += (
+                f"\n\nSeparately, `PYTHONPATH=. python tests/test_{second['names'][-1]}.py` fails too; "
+                "fix that as well."
+            )
         items.append(
             {
-                "prompt": _report(rng, package, target, test_path),
+                "prompt": prompt,
                 "files": json.dumps(buggy),
-                "source_files": json.dumps([f"{package}/core.py"]),
+                "source_files": json.dumps([module]),
                 "hidden_tests": json.dumps(hidden),
                 "test_command": TEST_COMMAND,
                 "task_id": target["task_id"],
-                "mutation": kind,
-                "reference_patch": json.dumps({f"{package}/core.py": reference[f"{package}/core.py"]}),
+                "mutation": "+".join(kinds),
+                "reference_patch": json.dumps({module: reference[module]}),
             }
         )
         produced += 1
     return items
 
 
-def build_items(split: list[dict], seed: int, per_task: int, distractors: int) -> list[dict]:
+def build_items(
+    split: list[dict], seed: int, per_task: int, distractors: int, bugs: int = 1, prose: bool = False
+) -> list[dict]:
     """Items for every task of a split, each repository drawing its distractors from the same split."""
-    jobs = [(split, target, seed, per_task, distractors) for target in split]
+    jobs = [(split, target, seed, per_task, distractors, bugs, prose) for target in split]
     items = []
     with Pool(os.cpu_count()) as pool:
         for done, produced in enumerate(pool.imap(_target_items, jobs, chunksize=1), 1):
@@ -382,6 +457,9 @@ def main() -> None:
     parser.add_argument("--per_task", type=int, default=4)
     parser.add_argument("--eval_per_task", type=int, default=1)
     parser.add_argument("--distractors", type=int, default=3)
+    parser.add_argument("--bugs", type=int, choices=(1, 2), default=1, help="2 adds a bug in a tested distractor")
+    parser.add_argument("--prose_report", action="store_true", help="report the bug without a test to run")
+    parser.add_argument("--test_only", action="store_true", help="build only the eval split (fresh eval items)")
     parser.add_argument("--max_tasks", type=int, default=None)
     parser.add_argument("--push", default=None, help="HF dataset repo to push train/test splits to")
     args = parser.parse_args()
@@ -396,22 +474,26 @@ def main() -> None:
     cut = int(len(order) * args.eval_fraction)
     eval_targets, train_targets = order[:cut], order[cut:]
 
-    train = build_items(train_targets, args.seed, args.per_task, args.distractors)
-    test = build_items(eval_targets, args.seed + 1_000_003, args.eval_per_task, args.distractors)
-    verify_disjoint_splits(train, test)
+    shape = {"distractors": args.distractors, "bugs": args.bugs, "prose": args.prose_report}
+    test = build_items(eval_targets, args.seed + 1_000_003, args.eval_per_task, **shape)
+    splits = {"test": test}
+    if not args.test_only:
+        splits["train"] = build_items(train_targets, args.seed, args.per_task, **shape)
+        verify_disjoint_splits(splits["train"], test)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for name, rows in (("train", train), ("test", test)):
+    for name, rows in splits.items():
         with open(out / f"{name}.jsonl", "w") as f:
             for row in rows:
                 f.write(json.dumps(row) + "\n")
     kinds = {}
-    for row in train + test:
-        kinds[row["mutation"]] = kinds.get(row["mutation"], 0) + 1
-    logger.info(json.dumps({"train": len(train), "test": len(test), "mutations": kinds}))
+    for rows in splits.values():
+        for row in rows:
+            kinds[row["mutation"]] = kinds.get(row["mutation"], 0) + 1
+    logger.info(json.dumps({**{name: len(rows) for name, rows in splits.items()}, "mutations": kinds}))
 
     if args.push:
-        DatasetDict({"train": Dataset.from_list(train), "test": Dataset.from_list(test)}).push_to_hub(
+        DatasetDict({name: Dataset.from_list(rows) for name, rows in splits.items()}).push_to_hub(
             args.push, private=True
         )
         logger.info(f"pushed to {args.push}")
