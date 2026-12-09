@@ -33,6 +33,7 @@ fi
 
 # Jobs as "model seed", dealt round-robin over the four GPUs; each GPU runs its share in turn.
 JOBS=(); for s in $SEEDS; do JOBS+=("$BASE_DIR $s" "$TRAINED_DIR $s"); done
+PIDS=()
 for g in 0 1 2 3; do
   (
     for ((k = g; k < ${#JOBS[@]}; k += 4)); do
@@ -41,6 +42,8 @@ for g in 0 1 2 3; do
         bash competition/bugfix/eval.sh "$M" "$S" "$DATA_DIR" "${SPLIT:-test}"
     done
   ) &
+  PIDS+=($!)
 done
-wait
+# Wait on these four only: a bare `wait` (bash 5.2) also waits for the log's `tee`, which never ends, and hangs.
+wait "${PIDS[@]}"
 for f in $EVAL_OUT/*.summary.json; do echo "$f"; cat "$f"; done
