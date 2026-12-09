@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import random
+import signal
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -287,17 +288,23 @@ def _run(files: dict[str, str], command: str, timeout: float = 20.0) -> bool:
             target = Path(tmp, path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content)
+        # A session of its own, killed whole on timeout: killing only `bash` leaves a looping python holding the
+        # pipes, and the wait for them never returns.
+        process = subprocess.Popen(
+            ["bash", "-c", command],
+            cwd=tmp,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "PYTHONHASHSEED": "0"},
+            start_new_session=True,
+        )
         try:
-            result = subprocess.run(
-                ["bash", "-c", command],
-                cwd=tmp,
-                capture_output=True,
-                timeout=timeout,
-                env={**os.environ, "PYTHONHASHSEED": "0"},
-            )
+            return process.wait(timeout=timeout) == 0
         except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
             return False
-        return result.returncode == 0
 
 
 def _failing_check(files: dict[str, str], package: str, task: dict) -> str | None:
