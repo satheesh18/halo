@@ -5,6 +5,8 @@
 #   BASE       the base model (default the Lightning release)
 #   DATA_REPO  the bugfix dataset (default satheesh18/halo-bugfix-v3); SPLIT (default test)
 #   SEEDS      default "0 1 2"
+#   SPLITS     default "test"; several splits are scored against one server per GPU
+#   NUM_EXAMPLES  cap per split (default 0 = all)
 #   LOG_REPO   HF dataset repo to upload the summaries and trajectories to, under runs/$RUN_ID (optional)
 set -uo pipefail
 cd /workspace
@@ -31,16 +33,17 @@ if [ -d "$TRAINED" ]; then TRAINED_DIR=$TRAINED; else
   TRAINED_DIR=$(python3 -c "from huggingface_hub import snapshot_download as s; print(s('$TRAINED', ignore_patterns=['adapter*', '*.pt']))")
 fi
 
-# Jobs as "model seed", dealt round-robin over the four GPUs; each GPU runs its share in turn.
-JOBS=(); for s in $SEEDS; do JOBS+=("$BASE_DIR $s" "$TRAINED_DIR $s"); done
-for g in 0 1 2 3; do
-  (
-    for ((k = g; k < ${#JOBS[@]}; k += 4)); do
-      read -r M S <<< "${JOBS[$k]}"
-      GPU=$g PORT=$((8100 + g)) SENV="$SENV" env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN \
-        bash competition/bugfix/eval.sh "$M" "$S" "$DATA_DIR" "${SPLIT:-test}"
-    done
-  ) &
+# Each model gets two GPUs, one server each; its (seed, split) pairs are dealt alternately over the two.
+MODELS=("$BASE_DIR" "$TRAINED_DIR")
+for m in 0 1; do
+  PAIRS=(); for s in $SEEDS; do for p in ${SPLITS:-test}; do PAIRS+=("$s:$p"); done; done
+  for half in 0 1; do
+    g=$((2 * m + half)); MINE=""
+    for ((k = half; k < ${#PAIRS[@]}; k += 2)); do MINE="$MINE ${PAIRS[$k]}"; done
+    [ -n "$MINE" ] || continue
+    GPU=$g PORT=$((8100 + g)) SENV="$SENV" PAIRS="$MINE" env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN \
+      bash competition/bugfix/eval.sh "${MODELS[$m]}" 0 "$DATA_DIR" &
+  done
 done
 wait
 for f in $EVAL_OUT/*.summary.json; do echo "$f"; cat "$f"; done
