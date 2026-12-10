@@ -12,13 +12,15 @@ on its own, and its logs go to LOG_REPO under runs/<RUN_ID>:
         LOG_REPO=you/halo-runs
     python competition/bugfix/jobs/modal_job.py upload SRC=/vol/v3-full-2/checkpoint-48 REPO=you/model-name
 
-Each KEY=VALUE becomes the job's environment (DATA_REPO, TRAIN_ARGS, ...: see the two shell scripts). Training is
-about 95 minutes and evaluation about 20 on 4x H200, about $25 an hour with the CPU and memory below.
+Each KEY=VALUE becomes the job's environment (DATA_REPO, TRAIN_ARGS, ...: see the two shell scripts); WALL_MINUTES
+stops a training run at that wall time and keeps its finished checkpoints. Training is about 95 minutes and evaluation
+about 20 on 4x H200, about $25 an hour with the CPU and memory below.
 """
 
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -67,10 +69,21 @@ GPU_JOB = {
 def train(env: dict) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     os.environ.update(env)
-    rc = subprocess.run(["bash", "competition/bugfix/jobs/run_grpo.sh"], cwd="/workspace").returncode
+    # WALL_MINUTES caps the spend: the run is stopped there and the checkpoints it saved are still kept.
+    wall = float(env["WALL_MINUTES"]) * 60 if env.get("WALL_MINUTES") else None
+    process = subprocess.Popen(
+        ["bash", "competition/bugfix/jobs/run_grpo.sh"], cwd="/workspace", start_new_session=True
+    )
+    try:
+        rc = process.wait(timeout=wall)
+    except subprocess.TimeoutExpired:
+        logger.info(f"stopping the run at WALL_MINUTES={env['WALL_MINUTES']}")
+        os.killpg(process.pid, signal.SIGKILL)
+        rc = process.wait()
     dest = f"/vol/{env['RUN_ID']}"
     for name in sorted(os.listdir(CHECKPOINTS)) if os.path.isdir(CHECKPOINTS) else []:
-        if name.startswith("checkpoint-"):
+        # trainer_state.json is written last, so a checkpoint without it was cut off mid-save.
+        if name.startswith("checkpoint-") and os.path.exists(f"{CHECKPOINTS}/{name}/trainer_state.json"):
             shutil.copytree(
                 f"{CHECKPOINTS}/{name}",
                 f"{dest}/{name}",
