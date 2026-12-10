@@ -18,8 +18,10 @@ OUT=${OUT:-$HOME/halo-work/evals}
 HF_CACHE=${HF_CACHE:-$HOME/.cache/huggingface}
 
 halo() {
-  # A host uid has no passwd entry in the image, so getpass.getuser() reads USER instead.
-  docker run --rm --network host --user "$(id -u):$(id -g)" -e USER="$(id -un)" -e HOME=/tmp -e HF_HOME=/hf \
+  # Capped so the episodes' test runs cannot exhaust the host. A host uid has no passwd entry in the image, so
+  # getpass.getuser() reads USER instead.
+  docker run --rm --network host --memory 48g --memory-swap 48g --pids-limit 4096 --cpus 24 \
+    --user "$(id -u):$(id -g)" -e USER="$(id -un)" -e HOME=/tmp -e HF_HOME=/hf \
     -e TORCHINDUCTOR_CACHE_DIR=/tmp/inductor -v "$HF_CACHE":/hf \
     -v "$PWD":/workspace -w /workspace -v "$OUT":"$OUT" "$@"
 }
@@ -27,7 +29,7 @@ halo() {
 for M in $MODELS; do
   NAME=${M%%=*}; GGUF=$(readlink -f "${M#*=}")
   mkdir -p "$OUT/$NAME"
-  docker run -d --rm --name "llama-$NAME" --gpus all --network host -v "$(dirname "$GGUF")":/models:ro "$LLAMA_IMAGE" \
+  docker run -d --rm --name "llama-$NAME" --memory 40g --gpus all --network host -v "$(dirname "$GGUF")":/models:ro "$LLAMA_IMAGE" \
     --server -m "/models/$(basename "$GGUF")" --alias policy --host 127.0.0.1 --port "$PORT" -ngl 999 \
     -np "$NP" -c $((NP * CTX_PER_SLOT)) --jinja --reasoning-format deepseek --reasoning-budget "$THINKING_BUDGET" \
     > "$OUT/$NAME/server.cid"
