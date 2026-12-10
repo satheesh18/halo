@@ -18,7 +18,9 @@ OUT=${OUT:-$HOME/halo-work/evals}
 HF_CACHE=${HF_CACHE:-$HOME/.cache/huggingface}
 
 halo() {
-  docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/hf -v "$HF_CACHE":/hf \
+  # A host uid has no passwd entry in the image, so getpass.getuser() reads USER instead.
+  docker run --rm --network host --user "$(id -u):$(id -g)" -e USER="$(id -un)" -e HOME=/tmp -e HF_HOME=/hf \
+    -e TORCHINDUCTOR_CACHE_DIR=/tmp/inductor -v "$HF_CACHE":/hf \
     -v "$PWD":/workspace -w /workspace -v "$OUT":"$OUT" "$@"
 }
 
