@@ -30,7 +30,7 @@ def main(paths: list[str]) -> None:
         "tool_calls_when_solved_mean": statistics.fmean(calls_solved) if calls_solved else float("nan"),
         "generation_errors": errors,
     }
-    print(json.dumps(summary, indent=2))
+    sys.stdout.write(json.dumps(summary, indent=2) + "\n")
 
 
 if __name__ == "__main__":
