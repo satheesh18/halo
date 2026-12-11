@@ -53,18 +53,23 @@ yaml.safe_dump(config, open("$RUN_CONFIG", "w"), sort_keys=False)
 PY
 
 # --- rollout servers ---
+SERVER_PIDS=()
 for i in 0 1; do
   CUDA_VISIBLE_DEVICES=$((i + 2)) $SENV $VENV/bin/vllm serve $MODEL --port $((8000 + i)) --dtype auto \
     --weight-transfer-config '{"backend":"nccl"}' --moe-backend triton --return-tokens-as-token-ids \
     --logprobs-mode processed_logprobs --enable-prefix-caching --mamba-ssm-cache-dtype float32 \
     --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser nemotron_v3 \
     --max-model-len ${MAX_MODEL_LEN:-40960} --gpu-memory-utilization ${GPU_MEMORY_UTILIZATION:-0.88} ${MAX_NUM_SEQS:+--max-num-seqs $MAX_NUM_SEQS} > $OUT/server$i.log 2>&1 &
+  SERVER_PIDS+=($!)
 done
+# A server that dies while loading (a busy GPU, too little cache) ends the wait at once, not after 30 minutes.
 for i in $(seq 1 360); do
-  curl -sf localhost:8000/health >/dev/null && curl -sf localhost:8001/health >/dev/null && break; sleep 5
+  curl -sf localhost:8000/health >/dev/null && curl -sf localhost:8001/health >/dev/null && break
+  for pid in "${SERVER_PIDS[@]}"; do kill -0 $pid 2>/dev/null || break 2; done
+  sleep 5
 done
 curl -sf localhost:8000/health && curl -sf localhost:8001/health && echo SERVERS_UP \
-  || { echo SERVERS_DOWN; tail -60 $OUT/server0.log; exit 1; }
+  || { echo SERVERS_DOWN; tail -40 $OUT/server0.log $OUT/server1.log; exit 1; }
 
 # --- trainer ---
 if [ -n "${WATCH:-}" ]; then
