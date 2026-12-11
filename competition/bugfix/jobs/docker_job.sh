@@ -4,6 +4,8 @@
 #   SCRATCH=/ephemeral/halo bash competition/bugfix/jobs/docker_job.sh train RUN_ID=v5-full DATA_REPO=... TRAIN_ARGS=...
 #   SCRATCH=/ephemeral/halo bash competition/bugfix/jobs/docker_job.sh eval RUN_ID=eval-v5 TRAINED=... SEEDS="0 1 2"
 # Each KEY=VALUE is passed to the job's environment (see the two scripts). HF_TOKEN comes from the caller's environment.
+# GPUS picks the devices on a bigger machine (GPUS=4,5,6,7 runs an eval beside a training run on 0-3; default all).
+# HF_CACHE, a host directory, holds the Hub and uv caches shared by the jobs (default one per job).
 # Checkpoints land in $SCRATCH/<RUN_ID>/checkpoints, the job's logs in $SCRATCH/<RUN_ID>/out.
 set -euo pipefail
 JOB=${1:?train or eval}; shift
@@ -19,9 +21,10 @@ for pair in "$@"; do
   ENV_ARGS+=(-e "$pair"); [[ $pair == RUN_ID=* ]] && RUN_ID=${pair#RUN_ID=}
 done
 RUN_DIR=$SCRATCH/$RUN_ID; mkdir -p "$RUN_DIR"/{checkpoints,out,hf,tmp}
-docker run --rm --name "halo-$RUN_ID" --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
-  --shm-size=128g -e HF_TOKEN -e HF_HOME=/scratch/hf -e TMPDIR=/scratch/tmp "${ENV_ARGS[@]}" \
-  -v "$PWD":/src:ro -v "$RUN_DIR":/scratch "$IMAGE" bash -c "
+HF_CACHE=${HF_CACHE:-$RUN_DIR/hf}; mkdir -p "$HF_CACHE"
+docker run --rm --name "halo-$RUN_ID" --gpus "\"device=${GPUS:-all}\"" --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
+  --shm-size=128g -e HF_TOKEN -e HF_HOME=/scratch/hf -e UV_CACHE_DIR=/scratch/hf/uv -e TMPDIR=/scratch/tmp \
+  "${ENV_ARGS[@]}" -v "$PWD":/src:ro -v "$RUN_DIR":/scratch -v "$HF_CACHE":/scratch/hf "$IMAGE" bash -c "
     cp -a /src/. /workspace/ &&
     mkdir -p /workspace/checkpoints && ln -sfn /scratch/checkpoints /workspace/checkpoints/nemotron-lightning-bugfix-grpo &&
     ln -sfn /scratch/out /tmp/out &&
