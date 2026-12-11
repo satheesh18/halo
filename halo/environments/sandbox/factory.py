@@ -8,7 +8,6 @@ from halo.env import env_str
 from halo.environments.sandbox.base import SandboxExecutor
 from halo.environments.sandbox.baseten import BasetenSandbox
 from halo.environments.sandbox.bubblewrap import BubblewrapSandbox
-from halo.environments.sandbox.daytona import DaytonaSandbox
 from halo.environments.sandbox.local import LocalSubprocessSandbox
 from halo.environments.sandbox.modal_sandbox import ModalSandbox
 from halo.environments.sandbox.remote import RemoteSandbox
@@ -25,7 +24,6 @@ BACKENDS: dict[str, type[SandboxExecutor]] = {
     "remote": RemoteSandbox,
     "modal": ModalSandbox,
     "baseten": BasetenSandbox,
-    "daytona": DaytonaSandbox,
 }
 
 
