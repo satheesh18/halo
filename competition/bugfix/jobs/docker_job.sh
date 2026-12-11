@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Run run_grpo.sh or run_eval.sh on any 4x H100/H200 machine with Docker and the NVIDIA runtime (a Brev or other cloud
+# VM): the Halo hopper-1.3.0 image with this checkout at /workspace, job output and checkpoints under SCRATCH.
+#   SCRATCH=/ephemeral/halo bash competition/bugfix/jobs/docker_job.sh train RUN_ID=v5-full DATA_REPO=... TRAIN_ARGS=...
+#   SCRATCH=/ephemeral/halo bash competition/bugfix/jobs/docker_job.sh eval RUN_ID=eval-v5 TRAINED=... SEEDS="0 1 2"
+# Each KEY=VALUE is passed to the job's environment (see the two scripts). HF_TOKEN comes from the caller's environment.
+# Checkpoints land in $SCRATCH/<RUN_ID>/checkpoints, the job's logs in $SCRATCH/<RUN_ID>/out.
+set -euo pipefail
+JOB=${1:?train or eval}; shift
+SCRATCH=${SCRATCH:?a directory on a large disk}
+IMAGE=${IMAGE:-public.ecr.aws/whitecircle/halo:hopper-1.3.0}
+case $JOB in
+  train) SCRIPT=competition/bugfix/jobs/run_grpo.sh ;;
+  eval) SCRIPT=competition/bugfix/jobs/run_eval.sh ;;
+  *) echo "unknown job $JOB (train or eval)"; exit 1 ;;
+esac
+ENV_ARGS=(); RUN_ID=$JOB
+for pair in "$@"; do
+  ENV_ARGS+=(-e "$pair"); [[ $pair == RUN_ID=* ]] && RUN_ID=${pair#RUN_ID=}
+done
+RUN_DIR=$SCRATCH/$RUN_ID; mkdir -p "$RUN_DIR"/{checkpoints,out,hf,tmp}
+docker run --rm --name "halo-$RUN_ID" --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
+  --shm-size=128g -e HF_TOKEN -e HF_HOME=/scratch/hf -e TMPDIR=/scratch/tmp "${ENV_ARGS[@]}" \
+  -v "$PWD":/src:ro -v "$RUN_DIR":/scratch "$IMAGE" bash -c "
+    cp -a /src/. /workspace/ &&
+    mkdir -p /workspace/checkpoints && ln -sfn /scratch/checkpoints /workspace/checkpoints/nemotron-lightning-bugfix-grpo &&
+    ln -sfn /scratch/out /tmp/out &&
+    bash $SCRIPT"
