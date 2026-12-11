@@ -6,7 +6,7 @@
 #   LOG_REPO   HF dataset repo to mirror logs to under runs/$RUN_ID (optional)
 #   OUT_REPO   HF model repo for the final checkpoint (optional)
 #   TINY=1     serve and train the tiny Lightning layout instead (a pipeline check in minutes)
-#   GPU_MEMORY_UTILIZATION  the servers' share of GPU memory (default 0.88)
+#   GPU_MEMORY_UTILIZATION  the servers' share of GPU memory (default 0.88); MAX_NUM_SEQS caps their batch
 #   WATCH=N    every N seconds, record py-spy stacks, `ray status` and GPU memory, and mirror the logs
 set -uo pipefail
 cd /workspace
@@ -58,7 +58,7 @@ for i in 0 1; do
     --weight-transfer-config '{"backend":"nccl"}' --moe-backend triton --return-tokens-as-token-ids \
     --logprobs-mode processed_logprobs --enable-prefix-caching --mamba-ssm-cache-dtype float32 \
     --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser nemotron_v3 \
-    --max-model-len ${MAX_MODEL_LEN:-40960} --gpu-memory-utilization ${GPU_MEMORY_UTILIZATION:-0.88} > $OUT/server$i.log 2>&1 &
+    --max-model-len ${MAX_MODEL_LEN:-40960} --gpu-memory-utilization ${GPU_MEMORY_UTILIZATION:-0.88} ${MAX_NUM_SEQS:+--max-num-seqs $MAX_NUM_SEQS} > $OUT/server$i.log 2>&1 &
 done
 for i in $(seq 1 360); do
   curl -sf localhost:8000/health >/dev/null && curl -sf localhost:8001/health >/dev/null && break; sleep 5

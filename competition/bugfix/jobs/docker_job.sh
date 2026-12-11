@@ -5,7 +5,8 @@
 #   SCRATCH=/ephemeral/halo bash competition/bugfix/jobs/docker_job.sh eval RUN_ID=eval-v5 TRAINED=... SEEDS="0 1 2"
 # Each KEY=VALUE is passed to the job's environment (see the two scripts). HF_TOKEN comes from the caller's environment.
 # GPUS picks the devices on a bigger machine (GPUS=4,5,6,7 runs an eval beside a training run on 0-3; default all).
-# On 80 GB GPUs pass GPU_MEMORY_UTILIZATION=0.92: the 61 GiB of weights leave the servers little cache at 0.88.
+# On 80 GB GPUs pass GPU_MEMORY_UTILIZATION=0.92 MAX_NUM_SEQS=256: the 61 GiB of weights leave the servers little
+# cache, and vLLM refuses a batch cap (1024 by default) above the Mamba cache blocks it has room for.
 # HF_CACHE, a host directory, holds the Hub and uv caches shared by the jobs (default one per job).
 # Checkpoints land in $SCRATCH/<RUN_ID>/checkpoints, the job's logs in $SCRATCH/<RUN_ID>/out.
 set -euo pipefail

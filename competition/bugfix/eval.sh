@@ -18,7 +18,7 @@ if [ -z "${BASE_URL:-}" ]; then
   CUDA_VISIBLE_DEVICES=${GPU:-0} $SENV /opt/vllm/bin/vllm serve "$MODEL" --served-model-name policy --port $PORT \
     --seed $SEED --moe-backend triton --mamba-ssm-cache-dtype float32 --enable-prefix-caching \
     --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser nemotron_v3 \
-    --return-tokens-as-token-ids --max-model-len 40960 --gpu-memory-utilization ${GPU_MEMORY_UTILIZATION:-0.88} > $OUT/server_${NAME}_$PORT.log 2>&1 &
+    --return-tokens-as-token-ids --max-model-len 40960 --gpu-memory-utilization ${GPU_MEMORY_UTILIZATION:-0.88} ${MAX_NUM_SEQS:+--max-num-seqs $MAX_NUM_SEQS} > $OUT/server_${NAME}_$PORT.log 2>&1 &
   SPID=$!; trap 'kill $SPID 2>/dev/null || true' EXIT
   for _ in $(seq 1 360); do curl -sf localhost:$PORT/health >/dev/null && break; sleep 5; done
   BASE_URL=http://localhost:$PORT/v1
