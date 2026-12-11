@@ -13,8 +13,8 @@ from halo.environments.environment_base import EnvironmentBase
 from halo.environments.protocols.mcp import build_mcp_environment
 from halo.environments.protocols.native_tool_use import NativeToolUseEnvironment
 from halo.environments.protocols.react import build_react_math_environment, build_react_search_environment
-from halo.environments.tasks.coding.code_contests import CodeContestsEnvironment
 from halo.environments.tasks.coding.bugfix import BugFixEnvironment
+from halo.environments.tasks.coding.code_contests import CodeContestsEnvironment
 from halo.environments.tasks.coding.swe import SweEnvironment
 from halo.environments.tasks.qa import ExamQAEnvironment, build_qa_search_environment
 from halo.environments.tools.definitions import NativeToolRegistry

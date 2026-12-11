@@ -247,7 +247,8 @@ def test_a_rank_with_no_sender_walks_the_same_buffers_in_the_same_order(monkeypa
 
 
 @pytest.mark.parametrize(
-    "spec", [spec for spec in MOE_FAMILY_SPECS if spec.engine_loaded_buffers and spec.engine_loaded_buffers.config_flag]
+    "spec",
+    [spec for spec in MOE_FAMILY_SPECS if spec.engine_loaded_buffers and spec.engine_loaded_buffers.config_flag],
 )
 def test_a_declared_flag_is_the_one_the_served_config_turns_on(spec):
     """A misspelled flag would silently leave the buffer out of every push."""

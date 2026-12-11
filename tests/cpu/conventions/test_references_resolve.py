@@ -55,6 +55,8 @@ _NOT_REFERENCES = {
     },
     # A page the release check plants in its scratch copy of the docs.
     "tests/cpu/config/test_release_version_in_sync.py": {"human-docs/planted.md"},
+    # Files of the mini repository the bug-fixing environment seeds in its sandbox.
+    "tests/cpu/environments/test_bugfix_env.py": {"tests/hidden_check.py", "tests/test_core.py"},
 }
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)

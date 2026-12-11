@@ -217,6 +217,7 @@ _SYNC_EXACTNESS_SWEEP_FAMILIES = (
     "gpt_oss",
     "laguna",
     "lfm2_moe",
+    "nemotron_h",
     "qwen3_5_moe_text",
     "qwen4_exp_text",
     "step3p7",
@@ -235,6 +236,7 @@ _PUSH_EXACT_MOE_FAMILY_MARKERS = {
         "gpt_oss",
         "laguna",
         "lfm2_moe",
+        "nemotron_h",
         "qwen3_5_moe_text",
         "qwen3_6_moe_text",
         "qwen3_moe",
@@ -242,7 +244,7 @@ _PUSH_EXACT_MOE_FAMILY_MARKERS = {
         "step3p7",
     )
 }
-_PUSH_EXACT_VLLM_ONLY = ("laguna", "step3p7")
+_PUSH_EXACT_VLLM_ONLY = ("laguna", "nemotron_h", "step3p7")
 _PUSH_EXACT_MOE_ROWS = tuple(
     Row(
         f"--family {family} --backend {backend} --ep-size {ep_size}",

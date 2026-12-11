@@ -1,16 +1,8 @@
-"""Bug-fixing environment: a small repository with one injected bug, a failing visible test as the bug report, and
-hidden tests that grade the fix. The agent works through the SWE tools plus a targeted ``edit_file``.
-
-What the grade reads, and why it cannot be gamed from inside the workspace:
-
-- Only the repository's own source files are read back from the episode's workspace. Tests, new files and anything
-  else the agent wrote never reach the grader.
-- Those sources are re-run in a fresh sandbox session next to the hidden tests, so a planted ``conftest.py``,
-  ``sitecustomize.py`` or edited test cannot change the verdict.
-
-The tool economy prices a solved episode's calls past ``free_tool_calls`` (``reward/tool_economy``), capped so a
-solved episode always outscores an unsolved one; unsolved episodes pay nothing, so giving up early never pays.
-"""
+"""Bug-fixing environment: a small repository with injected bugs, a failing test or a prose report as the bug report,
+and hidden tests that grade the fix; the agent works through the SWE tools plus a targeted ``edit_file``. The grade
+reads back only the repository's source files and re-runs them beside the hidden tests in a fresh session, so nothing
+else the agent writes (tests, ``conftest.py``, new files) reaches it. ``reward/tool_economy`` prices a solved
+episode's calls past ``free_tool_calls``, capped below a solve; an unsolved episode pays nothing."""
 
 import dataclasses
 import json

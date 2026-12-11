@@ -16,8 +16,8 @@ from pathlib import Path
 import requests
 import torch
 import torch.nn.functional as F
-from safetensors.torch import save_file
 from huggingface_hub import snapshot_download
+from safetensors.torch import save_file
 from transformers import AutoTokenizer
 
 from halo.distributed.expert_parallel.moe_layer.layer import named_ep_layers
@@ -31,7 +31,6 @@ from halo.runtime.collectives import broadcast_from_rank0
 from halo.trainers.grpo.rollout.weight_push import reject_unsyncable_model, sync_weights_to_client
 from halo.weight_sync.registry import resolve_weight_sync_client, rollout_backends
 from tests.common.harness import Ctx
-from tests.common.nemotron_h import BIAS_SLOT, write_tiny_lightning_checkpoint
 from tests.common.models import (
     BAILING_MOE_LING_MINI,
     GEMMA4_26B_A4B,
@@ -49,6 +48,7 @@ from tests.common.models import (
     QWEN3_8_FLASH_NEXT,
     QWEN3_30B_A3B,
 )
+from tests.common.nemotron_h import BIAS_SLOT, write_tiny_lightning_checkpoint
 from tests.common.on_policy_e2e import PolicyLayout, load_policy
 from tests.common.rank_log import log
 from tests.common.resume_export import save_gathered_ep
@@ -452,11 +452,10 @@ def run_push_exactness(ctx: Ctx, row: argparse.Namespace) -> dict:
         if declared:
             moved, _ = pushed("buffers_left_out", leave_out=declared)
             if ctx.rank == 0:
-                checks["leaving_the_declared_buffers_out_acts_as_the_engine_loader_says"] = (
-                    stays(moved)
-                    != _LEAVING_THEM_OUT_MOVES_THE_SERVER_BY_FAMILY.get(
-                        (row.family, row.backend), _LEAVING_THEM_OUT_MOVES_THE_SERVER[row.backend]
-                    )
+                checks["leaving_the_declared_buffers_out_acts_as_the_engine_loader_says"] = stays(
+                    moved
+                ) != _LEAVING_THEM_OUT_MOVES_THE_SERVER_BY_FAMILY.get(
+                    (row.family, row.backend), _LEAVING_THEM_OUT_MOVES_THE_SERVER[row.backend]
                 )
 
             moved, _ = pushed("restored_after_leaving_out")
