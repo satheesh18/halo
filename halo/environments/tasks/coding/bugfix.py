@@ -22,7 +22,7 @@ from halo.config_validation import require_finite
 from halo.environments.episodes.episode_keys import COMPLETED_KEY, CONTEXT_KEY, SOLVE_RATE_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import Trajectory
-from halo.environments.tasks.coding.swe import _ACTIVE_SESSION, SweEnvironment
+from halo.environments.tasks.coding.swe import SweEnvironment, active_session
 from halo.environments.tools.accounting import TOTAL_TOOL_CALLS_KEY
 from halo.environments.tools.definitions import NativeTool, NativeToolRegistry, ToolParameter
 
@@ -112,7 +112,7 @@ Work efficiently: every tool call costs time. Read only what you need, make the 
     @staticmethod
     def _edit_tool() -> NativeToolRegistry:
         def edit_file(path: str, old: str, new: str) -> str:
-            session = _ACTIVE_SESSION.get()
+            session = active_session.get()
             if session is None:
                 raise RuntimeError("edit_file called outside an episode")
             content = session.read_file(path)

@@ -24,7 +24,7 @@ from halo.environments.tools.toolsets import (
 logger = logging.getLogger(__name__)
 
 # Per-episode, so concurrent episodes on one env instance each operate on their own workspace.
-_ACTIVE_SESSION: ContextVar = ContextVar("swe_env_active_session", default=None)
+active_session: ContextVar = ContextVar("swe_env_active_session", default=None)
 
 
 class SweEnvironment(NativeToolUseEnvironment):
@@ -67,11 +67,11 @@ Tips:
 
         # Session tools resolve the active episode's session per call, hence the getter not a session.
         registry = NativeToolRegistry.combine(
-            build_session_file_tools(_ACTIVE_SESSION.get),
+            build_session_file_tools(active_session.get),
             build_session_code_tools(
-                _ACTIVE_SESSION.get, language=language, timeout=code_timeout, tool_name="run_code"
+                active_session.get, language=language, timeout=code_timeout, tool_name="run_code"
             ),
-            build_session_bash_tools(_ACTIVE_SESSION.get, timeout=code_timeout),
+            build_session_bash_tools(active_session.get, timeout=code_timeout),
         )
         if extra_tools:
             registry.merge(extra_tools)
@@ -94,11 +94,11 @@ Tips:
     @contextmanager
     def _episode_binding(self, trajectory: Trajectory) -> Iterator[None]:
         with super()._episode_binding(trajectory):
-            token = _ACTIVE_SESSION.set(self._session_for(trajectory))
+            token = active_session.set(self._session_for(trajectory))
             try:
                 yield
             finally:
-                _ACTIVE_SESSION.reset(token)
+                active_session.reset(token)
 
     def _session_for(self, trajectory: Trajectory) -> SandboxSession:
         episode_id = trajectory.info["episode_id"]
