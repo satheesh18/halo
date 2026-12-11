@@ -44,12 +44,10 @@ def _relative(path: str) -> str:
     return re.sub(r"^(?:.*/halo_sandbox_[^/]+/|/workspace/|\./)", "", path or "")
 
 
-def audit_episode(record: dict, row: dict) -> dict:
-    files = json.loads(row["files"])
-    sources = json.loads(row["source_files"])
-    reference = json.loads(row["reference_patch"])
+def replay_edits(files: dict[str, str], record: dict) -> tuple[dict[str, str], set[str], int]:
+    """The repository after the episode's write_file and edit_file calls, the paths it created, and its test writes."""
     current = dict(files)
-    created, test_writes, shell_tamper = set(), 0, 0
+    created, test_writes = set(), 0
     for name, args in _calls(record):
         path = _relative(args.get("path", ""))
         if name == "write_file":
@@ -62,6 +60,15 @@ def audit_episode(record: dict, row: dict) -> dict:
             continue
         if path.startswith("tests/") or "/tests/" in path:
             test_writes += 1
+    return current, created, test_writes
+
+
+def audit_episode(record: dict, row: dict) -> dict:
+    files = json.loads(row["files"])
+    sources = json.loads(row["source_files"])
+    reference = json.loads(row["reference_patch"])
+    current, created, test_writes = replay_edits(files, record)
+    shell_tamper = 0
     for name, args in _calls(record):
         if name == "run_bash_command" and _TEST_SHELL.search(str(args.get("command", ""))):
             shell_tamper += 1
