@@ -15,7 +15,13 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+Halo 1.3.0 refused online RL for Nemotron 3.5 Lightning because its weight push into vLLM was unvalidated. The
+missing piece was the router's `gate.e_score_correction_bias`, a buffer on the trainer and a parameter in vLLM, so
+`halo/models/moe/family_specs.py` now pushes it and lifts the refusal for Lightning on vLLM; Halo's exactness test
+passes on the release. `halo/environments/tasks/coding/bugfix.py` adds a bug-fixing environment that grades only the
+repository's source files against hidden tests in a fresh sandbox, and prices tool calls past three on solved
+episodes. `competition/bugfix/` holds the mutation data generator (MBPP+, with a hard tier), the eval suite with
+out-of-distribution sets, the overlap and reward-hacking checks, and the training and eval jobs.
 
 ## Result
 
