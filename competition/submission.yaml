@@ -70,16 +70,26 @@ run:
 result:
   metric: "bug-fix solve rate on held-out repositories (hidden tests pass)"        # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "fraction of tasks solved"
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  baseline: 0.683   # headline number WITHOUT your change (base commit, or the base model)
+  value: 0.848      # the same WITH it
+  repeats: 3        # how many times you measured each side. At least 3.
+  seed: 42
+  conditions: "All 424 held-out tasks pooled (test_fresh 130, hard 88, HumanEval+ 146, QuixBugs 60), mean over eval seeds 0, 1, 2 (sd 0.010 base, 0.013 v4); bf16 on vLLM 0.32.0, one episode per task sampled as in the recipe rollouts, at most 12 turns, thinking budget 3072. Training seed 42 (recipe default)."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points:
+    - {label: "solve rate, all 424 tasks", baseline: 0.683, value: 0.848}
+    - {label: "solve rate, test_fresh (130)", baseline: 0.769, value: 0.882}
+    - {label: "solve rate, hard: 2 bugs, prose report (88)", baseline: 0.458, value: 0.663}
+    - {label: "solve rate, HumanEval+ bugs, out of distribution (146)", baseline: 0.813, value: 0.961}
+    - {label: "solve rate, QuixBugs, out of distribution (60)", baseline: 0.511, value: 0.772}
+    - {label: "tool calls per episode, test_fresh", baseline: 8.21, value: 6.78}
+    - {label: "tool calls per episode, hard", baseline: 11.44, value: 10.35}
+    - {label: "tool calls per episode, HumanEval+", baseline: 8.33, value: 6.63}
+    - {label: "tool calls per episode, QuixBugs", baseline: 10.60, value: 8.56}
+  # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -102,7 +112,7 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "satheesh18/nemotron-lightning-bugfix-grpo-v4"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
   recipe: "competition/bugfix/nemotron-lightning-bugfix-grpo-lora-ep2.yaml"            # path of the Halo config you trained with
   command: "DATA_REPO=satheesh18/halo-bugfix-v4 TRAIN_ARGS='--max_steps=36 --save_steps=12 --eval_steps=36' bash competition/bugfix/jobs/run_grpo.sh"           # the training command you ran. Its seed goes in result.seed.
