@@ -28,7 +28,7 @@ track: "ft-nemotron"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: []
+partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
 title: "Nemotron 3.5 Lightning fixes more bugs with fewer tool calls: online GRPO in Halo"
@@ -54,9 +54,9 @@ base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
+  command: "python -m pytest -m cpu -p no:cacheprovider -q tests/cpu/environments/test_bugfix_env.py tests/cpu/models/test_nemotron_h_support.py tests/cpu/weight_sync/test_rollout_backend_selection.py tests/cpu/grpo/test_weight_sync_engine_loaded_buffers.py"       # ONE command that reproduces your result
   config: "competition/bugfix/nemotron-lightning-bugfix-grpo-lora-ep2.yaml"        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
+  gpus: 4           # GPUs it needs, 1 to 8, on one node
   hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: null     # how long the command takes on that hardware
 
@@ -119,7 +119,7 @@ finetune:
   dataset: "satheesh18/halo-bugfix-v4"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "competition/bugfix/make_dataset.py"      # path of the code that generated it
   generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_command: "TRAINED=satheesh18/nemotron-lightning-bugfix-grpo-v4 DATA_REPO=satheesh18/halo-bugfix-eval-v4 SPLITS='test_fresh hard ood_humanevalplus ood_quixbugs' bash competition/bugfix/jobs/run_eval.sh"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "satheesh18/halo-bugfix-eval-v4"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
@@ -130,7 +130,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
+  used: "Modal (free credits, about $210 metered): both 4x H200 GRPO trainings (v3 and the submitted v4, checkpoints on a Modal volume), the bf16 evals of base vs v3 (3 seeds) and base vs v4 (seeds 0 and 1), and the upload of v4 to HuggingFace. Launcher: competition/bugfix/jobs/modal_job.py."          # which partner platforms you used, and for what
   url: ""           # where to look at what you built, for example a demo
   video: ""
 
@@ -159,7 +159,7 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on: ["https://huggingface.co/datasets/evalplus/mbppplus", "https://github.com/evalplus/humanevalplus_release", "https://github.com/jkoppel/QuixBugs", "https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro"]       # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
@@ -167,8 +167,8 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # a "Platforms used" section.
 artifacts: []       # paths with logs, traces or profiles
 agents: [{name: "Claude Code", model: "claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+notes: "run.command needs no GPU: it runs the CPU tests of the bugfix environment (grading, the tool price, the tests the policy cannot reach) and of the router-bias weight push that lets Lightning sync into vLLM. On base_commit it fails, since neither exists there and the base refuses online RL for Nemotron. The solve rates of section 3 come from eval_command: one 4x H200 node scores the base model and v4 on all four splits, 3 seeds each, one vLLM 0.32.0 server per GPU, in about an hour with the model downloads; ONLY_TRAINED=1 TRAINED=<model> scores one model alone. It builds a vLLM 0.32.0 venv inside the Halo hopper image on first use (competition/bugfix/jobs/setup_vllm_venv.sh), so it needs network. Training: finetune.command on 4x H200 (trainer EP2 on 2 GPUs, two vLLM servers), LoRA r32, 36 GRPO steps of 32 episodes, about 80 minutes on Modal; the submitted checkpoint is step 36, merged. No training item is an exact or near duplicate of an eval item (competition/bugfix/check_overlap.py); a reward-hacking audit of 553 v3 and 553 base trajectories (competition/bugfix/audit_trajectories.py) found no writes to tests or test config. All data is generated by code, with no model."           # free form: anything else the judges should know
+limitations: "Bugs are mutations of single Python functions inside small repositories of a few functions, not bugs in large real projects. The hard tier (two bugs, prose report) stays at 0.663 with a seed spread of 0.063, and tool calls drop less there than on the easier splits. One training seed of v4; retraining reproducibility was shown only on v3 (two runs). The general regression check (MMLU-Pro sample) was run on v3 at 4-bit, not on v4 in bf16. Weight sync is opened for Lightning on vLLM only: SGLang and the Omni composite stay refused, and the GPU push-exact rows registered for nemotron_h were run on the release, not in the sweep. run.command cannot reproduce the solve rate in minutes; eval_command does, in about an hour on 4x H200."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
