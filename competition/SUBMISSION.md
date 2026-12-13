@@ -63,6 +63,8 @@ DATA_REPO=satheesh18/halo-bugfix-v4 TRAIN_ARGS='--max_steps=36 --save_steps=12 -
 
 ## What it builds on
 
+- [Nemotron 3.5 Lightning](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16): the base model.
+- [Halo](https://github.com/whitecircle/halo) 1.3.0: the framework this work extends.
 - [MBPP+](https://huggingface.co/datasets/evalplus/mbppplus): the functions and tests the training and test_fresh
   and hard tasks are mutated from.
 - [HumanEval+](https://github.com/evalplus/humanevalplus_release) and [QuixBugs](https://github.com/jkoppel/QuixBugs):
