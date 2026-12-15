@@ -81,6 +81,9 @@ class SGLangWeightSyncClient(WeightSyncClientBase):
     # With no final chunk to ride on, the flush is requested directly, or the new weights serve a stale cache.
     CACHE_FLUSH_ENDPOINT = "/flush_cache"
     UNSERVABLE_MODEL_TYPES = {
+        # Validated on vLLM only (agent-docs/models/nemotron-h.md#rl-weight-sync).
+        "nemotron_h": f"no online update into {ENGINE_RELEASE}'s Nemotron-H has been validated; use rollout_backend: vllm",
+        "nemotron_h_omni": f"no online update into {ENGINE_RELEASE}'s Nemotron-H composite has been validated",
         "mistral4": f"{ENGINE_RELEASE} registers no Mistral4 model class (agent-docs/models/mistral4.md#serving)",
         **unservable_bailing_model_types(ENGINE_RELEASE),
         "zaya": (

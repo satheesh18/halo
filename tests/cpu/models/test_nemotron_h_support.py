@@ -517,14 +517,25 @@ def test_the_trained_bias_stays_in_the_slot_the_router_reads():
     assert "gate.e_score_correction_bias" in layer.state_dict()
 
 
-@pytest.mark.parametrize("backend", ["vllm", "sglang"])
-@pytest.mark.parametrize("route", sorted(_FAMILIES))
+def test_lightning_with_ep_layers_syncs_on_vllm():
+    """The router bias rides the push as an engine-loaded buffer, so nothing is left for the refusal to guard."""
+    model = tiny_family_model(_FAMILIES["text"])
+    apply_ep_layers(model, single_process_ep_config())
+    reject_unsyncable_model(model, "vllm")
+
+
+def test_the_stock_lightning_tree_is_refused_on_vllm():
+    with pytest.raises(ValueError, match="carries no live EP layer"):
+        reject_unsyncable_model(tiny_family_model(_FAMILIES["text"]), "vllm")
+
+
+@pytest.mark.parametrize(("route", "backend"), [("text", "sglang"), ("composite", "sglang"), ("composite", "vllm")])
 @pytest.mark.parametrize("wrapped", [True, False], ids=["ep_layers", "stock"])
-def test_weight_sync_is_refused_on_both_engines(route, backend, wrapped):
+def test_weight_sync_is_refused_where_no_push_was_validated(route, backend, wrapped):
     model = tiny_family_model(_FAMILIES[route])
     if wrapped:
         apply_ep_layers(model, single_process_ep_config())
-    with pytest.raises(ValueError, match="does not support weight sync"):
+    with pytest.raises(ValueError, match=f"rollout_backend='{backend}' cannot serve model_type"):
         reject_unsyncable_model(model, backend)
 
 

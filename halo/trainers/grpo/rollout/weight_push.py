@@ -141,7 +141,11 @@ def _reject_model_state(model: torch.nn.Module, ep_layers: dict[str, EPMoELayerB
 
 def _engine_loaded_buffer_attrs(layer: EPMoELayerBase, config) -> tuple[str, ...]:
     buffers = layer.FAMILY.engine_loaded_buffers
-    return buffers.attrs if buffers is not None and get_config_field(config, buffers.config_flag, False) else ()
+    if buffers is None:
+        return ()
+    if buffers.config_flag is None:
+        return buffers.attrs
+    return buffers.attrs if get_config_field(config, buffers.config_flag, False) else ()
 
 
 def _engine_loaded_buffer(layer: EPMoELayerBase, attr: str) -> torch.Tensor:

@@ -126,6 +126,11 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
         "deepseek_v4": (
             f"{ENGINE_RELEASE}'s deepseek_v4 loader maps per-expert w1/w2/w3 names where the gather emits the fused pair"
         ),
+        # Lightning (`nemotron_h`) syncs; the composite's names and its vision tower have no validated push.
+        "nemotron_h_omni": (
+            f"no online update into {ENGINE_RELEASE}'s Nemotron-H composite has been validated; train Lightning "
+            "(nemotron_h), or train this one offline (agent-docs/models/nemotron-h.md#rl-weight-sync)"
+        ),
         **unservable_bailing_model_types(ENGINE_RELEASE),
         **dict.fromkeys(
             MUSE_SPARK.model_types,

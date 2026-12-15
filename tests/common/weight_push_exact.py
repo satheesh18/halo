@@ -17,6 +17,7 @@ import requests
 import torch
 import torch.nn.functional as F
 from huggingface_hub import snapshot_download
+from safetensors.torch import save_file
 from transformers import AutoTokenizer
 
 from halo.checkpoint.tools.vision_reattach import reattach_vision_tower
@@ -47,12 +48,14 @@ from tests.common.models import (
     LFM2_24B_A2B,
     MINISTRAL_3_3B,
     MUSE_GLIMMER_30B,
+    NEMOTRON_3_5_LIGHTNING,
     QWEN3_0_6B,
     QWEN3_5_MOE_35B,
     QWEN3_6_MOE_35B,
     QWEN3_8_FLASH_NEXT,
     QWEN3_30B_A3B,
 )
+from tests.common.nemotron_h import BIAS_SLOT, write_tiny_lightning_checkpoint
 from tests.common.on_policy_e2e import PolicyLayout, load_policy
 from tests.common.qwen4_moe_release import RELEASE_REPO as QWEN4_RELEASE
 from tests.common.rank_log import log
@@ -74,10 +77,15 @@ TINY_CHECKPOINT_KNOBS = {
     "qwen4_exp_text": "HALO_TEST_QWEN4_EXP_MODEL",
     "qwen4_moe_text": "HALO_TEST_QWEN4_MOE_MODEL",
     "step3p7": "HALO_TEST_STEP3P7_MODEL",
+    "nemotron_h": "HALO_TEST_NEMOTRON_H_MODEL",
 }
 # Where a written tiny checkpoint takes its tokenizer, chat template and image-processor files: the served architecture
 # builds its multimodal processor from the checkpoint.
-_TINY_CHECKPOINT_HUB = {"glm5_next": GLM5_3_FLASH, "qwen4_exp_text": QWEN3_8_FLASH_NEXT}
+_TINY_CHECKPOINT_HUB = {
+    "glm5_next": GLM5_3_FLASH,
+    "qwen4_exp_text": QWEN3_8_FLASH_NEXT,
+    "nemotron_h": NEMOTRON_3_5_LIGHTNING,
+}
 _TINY_CHECKPOINT_HUB_FILES = ("tokenizer*", "special_tokens_map.json", "chat_template*", "*processor*.json")
 # The families whose served layout is the trainer's own gathered save, not transformers': Flash-Next's composite, with
 # the release's output gate, an indexer budget its server's top-k kernel takes (k = budget / compress ratio is 512,
@@ -138,7 +146,7 @@ _NOISE_MARGIN = 2
 _BAR_FLOOR = 1e-5
 _CONTROL_SCALE = 1.01
 # A text attention weight past the first layer, whichever layer type the family starts with.
-_CONTROL_TENSOR = re.compile(r"layers\.\d*[1-9]\.(self_attn|attention)\.")
+_CONTROL_TENSOR = re.compile(r"layers\.\d*[1-9]\.((self_attn|attention)\.|mixer\.[qkvo]_proj\.)")
 # A DSA or QSA indexer weight only ranks keys, and scaling it leaves the ranking where it was. A projector maps image
 # features into the text tower, which a text row never carries.
 _NO_TEXT_ROW_REACHES = re.compile(r"vision|visual|audio|mtp|indexer|multi_modal_projector")
@@ -146,6 +154,9 @@ _LAYER_INDEX = re.compile(r"\.\d+(?=\.)")
 # What a push without a family's declared buffers does: vLLM's reload rebuilds the module they sit on from
 # uninitialized storage, while SGLang's loader copies name by name.
 _LEAVING_THEM_OUT_MOVES_THE_SERVER = {"vllm": True, "sglang": False}
+# Measured exceptions: vLLM 0.32.0 keeps Nemotron-H's GateLinear bias through a reload that leaves it out (the release,
+# tp1, ep2), so the push carries it for the updates it makes, not to keep the gate initialized.
+_LEAVING_THEM_OUT_MOVES_THE_SERVER_BY_FAMILY = {("nemotron_h", "vllm"): False}
 _REAL_STEP_LEARNING_RATE = 2e-4
 # Flash-Next's router flips make its trainer-to-server floor large, so its step has to move the trainer past twice that.
 _REAL_STEP_LEARNING_RATES = {"qwen4_exp_text": 1e-3, "qwen4_moe_text": 1e-3}
@@ -191,7 +202,19 @@ def write_tiny_checkpoint_if_asked(row: argparse.Namespace) -> None:
         local_dir=row.write_checkpoint,
     )
     tokenizer = AutoTokenizer.from_pretrained(row.write_checkpoint)
-    build_tiny_family_checkpoint(TINY_MOE_FAMILIES[row.family], str(row.write_checkpoint), tokenizer)
+    if row.family == "nemotron_h":
+        # Lightning's own layout (release config, keys at the root, fp32 router bias) at the roster's widths, with the
+        # release's vocabulary so the rows' token ids exist in the served embedding.
+        tensors = write_tiny_lightning_checkpoint(row.write_checkpoint, vocab_size=len(tokenizer))
+        # Init leaves the router bias at zero, which uninitialized engine storage can match by chance; a release's is
+        # not, and only a nonzero one shows whether a push that leaves it out moves the server.
+        generator = torch.Generator().manual_seed(1)
+        for key, value in tensors.items():
+            if key.endswith(BIAS_SLOT):
+                tensors[key] = torch.randn(value.shape, generator=generator, dtype=torch.float32)
+        save_file(tensors, Path(row.write_checkpoint) / "model.safetensors", metadata={"format": "pt"})
+    else:
+        build_tiny_family_checkpoint(TINY_MOE_FAMILIES[row.family], str(row.write_checkpoint), tokenizer)
     log(f"wrote {row.family}'s tiny checkpoint to {row.write_checkpoint}")
     sys.exit(0)
 
@@ -459,8 +482,10 @@ def run_push_exactness(ctx: Ctx, row: argparse.Namespace) -> dict:
         if declared:
             moved, _ = pushed("buffers_left_out", leave_out=declared)
             if ctx.rank == 0:
-                checks["leaving_the_declared_buffers_out_acts_as_the_engine_loader_says"] = (
-                    stays(moved) != _LEAVING_THEM_OUT_MOVES_THE_SERVER[row.backend]
+                checks["leaving_the_declared_buffers_out_acts_as_the_engine_loader_says"] = stays(
+                    moved
+                ) != _LEAVING_THEM_OUT_MOVES_THE_SERVER_BY_FAMILY.get(
+                    (row.family, row.backend), _LEAVING_THEM_OUT_MOVES_THE_SERVER[row.backend]
                 )
 
             moved, _ = pushed("restored_after_leaving_out")

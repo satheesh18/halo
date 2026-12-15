@@ -20,7 +20,7 @@ The release has trained in Halo at `ep8` on 8× B300, with real weights and text
 What these rows leave:
 
 - **Length of run:** 5 to 20 steps each. No run has trained the release to a quality metric, so a step's loss is all they say about training.
-- **Serving:** both engines have served an export, an untrained reattached one, on one image prompt and one text prompt ([Checkpoints and serving](#checkpoints-and-serving)). Engine sync stays refused ([RL weight sync](#rl-weight-sync)).
+- **Serving:** both engines have served an export, an untrained reattached one, on one image prompt and one text prompt ([Checkpoints and serving](#checkpoints-and-serving)). Online sync into vLLM is admitted for Lightning, validated on the release ([RL weight sync](#rl-weight-sync)).
 - **Mixed rows:** image and text rows ran at `ep8` on the release with no hang. That the tower trains on them rests on tiny rows.
 - **Other axes:** pure ETP and EP+ETP have run on tiny models only. Pipeline parallelism ran Super VL's text tower for 13 steps with GC on.
 
@@ -75,7 +75,7 @@ Every grad norm was finite. The folded save of a 20-step LoRA run equals a fold 
 - **Offline GRPO:** text, on either class. It needs no server ([Offline GRPO](../training-methods/grpo/offline.md)).
 - **DPO, KTO:** text, a full fine-tune with `precompute_ref_log_probs`, as a frozen reference holds the whole model unsharded on every GPU: 241 GB on Super VL, 63 GB on Lightning. Image rows are refused before the load (`refuses_trl_image_rows`).
 - **Self-distillation:** text or images. **Teacher distillation:** a frozen teacher of this size leaves a B300 no room for a student.
-- **Online and async GRPO, online SDPG:** refused ([RL weight sync](#rl-weight-sync)).
+- **Online and async GRPO, online SDPG:** Lightning on vLLM ([RL weight sync](#rl-weight-sync)); refused on SGLang and for the composite.
 - **Reward, classification, embedding:** no row; transformers has no sequence-classification class for the family.
 
 ## Mamba layers
@@ -201,13 +201,15 @@ Serve a composite with the release's flags. Both engines boot an untrained reatt
 
 ## RL weight sync
 
-Online and async GRPO are refused on both engines by the spec's `weight_sync_refusal`, off the checkpoint's config before the scripts read a dataset or load the model, and again at trainer construction. Both engines serve the release, and no online update into either is validated end to end.
+Online and async GRPO into vLLM 0.32.0 are admitted for Lightning (`nemotron_h`, text only). The composite (`nemotron_h_omni`) stays refused on vLLM, and both stay refused on SGLang (`UNSERVABLE_MODEL_TYPES`), where no push is validated.
 
-**What runs instead.** Train offline: serve an export ([above](#checkpoints-and-serving)), collect and score completions from it (`scripts/inference/reward_model/rejection_sample.py --output_format offline_grpo`), and train them with `examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-super-vl-gsm8k-ep8.yaml`, which needs no server ([Offline GRPO](../training-methods/grpo/offline.md)).
+- The router's `gate.e_score_correction_bias` is a buffer on the trainer and a parameter of vLLM's `GateLinear`, so the push carries it (`engine_loaded_buffers`, no config flag). Run with `moe_balancing: none`.
+- `trainers/grpo/test_weight_push_exact.py --family nemotron_h --backend vllm --ep-size 2 --reach` passes on the release (`nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`, one server at TP=1, trainer EP=2 on two H200s): an unchanged push leaves the served log-probs bit-exact, every one of the 22 forwarded name patterns moves them (Mamba `A_log`, `dt_bias` and the router bias included), and after a real optimizer step the pushed server sits closer to the trainer than the trainer's own floor (mean gap 0.0123 against a floor of 0.0221; 0.708 stale).
+- vLLM 0.32.0 keeps the router bias through a reload that leaves it out, unlike the rebuild from uninitialized storage other families see; the push still has to carry it for its updates to land. On the tiny layout, scaling `A_log`, `dt_bias` or the bias by 1% does not move the served log-probs (its random init saturates the decay and flips no top-k choice); the release run is the evidence for those names.
 
-**What lifts the refusal.** Both engines passing `trainers/grpo/test_weight_push_exact.py` on the release at the serving `--tp-size 2`, its `--reach` rows included, which starts with a `CHECKPOINTS` entry for the family. vLLM's admission also takes a config-parity fixture under `docker/vllm/parity/fixtures/` ([Config-schema parity](../infrastructure/rollout-servers.md#config-schema-parity)), and either engine's a place in `_SYNC_EXACTNESS_SWEEP_FAMILIES` (`tests/gpu/manifest.py`). The run has to push the composite's names: vLLM's loader drops a name without `language_model.`, which is why these trainers refuse `text_only_model`. The router's `gate.e_score_correction_bias` is a buffer on the trainer and a parameter of vLLM's `GateLinear`, so the push has to carry it (`engine_loaded_buffers`), or the partly loaded gate rebuilds from uninitialized storage ([Partly loaded layers](../infrastructure/rollout-servers.md#partly-loaded-layers)).
+**Offline alternative.** Serve an export ([above](#checkpoints-and-serving)), collect and score completions from it (`scripts/inference/reward_model/rejection_sample.py --output_format offline_grpo`), and train them with `examples/grpo/offline/nemotron_h/offline-grpo-nemotron-3.5-super-vl-gsm8k-ep8.yaml`, which needs no server ([Offline GRPO](../training-methods/grpo/offline.md)).
 
-The transport preflight's default parameter does not exist on this family: pass `--param language_model.backbone.embeddings.weight` to `weight_sync_transport.py`.
+The transport preflight's default parameter does not exist on this family: pass `--param backbone.embeddings.weight` to `weight_sync_transport.py`.
 
 ## Pipeline parallelism
 
